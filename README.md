@@ -163,6 +163,7 @@ NEEDED 는 `libdl.so`, `libm.so`, `libc.so` 뿐이다.
 
 ```bash
 cd android
+# SDK 경로: ANDROID_HOME 환경변수 또는 android/local.properties 에 sdk.dir=...
 ./gradlew testDebugUnitTest      # 32개
 ./gradlew assembleRelease        # R8 + 리소스 축소, 디버그 키 서명 → app-release.apk
 ```
@@ -194,7 +195,7 @@ cd android
 | `./gradlew testDebugUnitTest` | **32개 통과** (PetMath 16 · MiniJson 8 · Reaction 8) |
 | PC JVM JNI | 실제 JDK 17 에 `System.load` 후 native 13+1개 함수 호출, **32개 확인 통과** |
 | APK | `android/app-debug.apk` **658,882B**, `apksigner verify` v2 통과 |
-| APK 구성 | `classes.dex` 45,808B · `lib/arm64-v8a/librust_pet.so` 618,888B · 리소스 1,452B |
+| APK 구성 | `classes.dex` 45,988B · `lib/arm64-v8a/librust_pet.so` 618,888B · 리소스 1,452B |
 | `.so` | JNI 심볼 14개, NEEDED `libdl`·`libm`·`libc` 만, 상태 이름·`RUSTPET2` 시드 포함 |
 | dex | `NativePet` 의 native 메서드 14개가 R8 후에도 원래 이름으로 유지 |
 
