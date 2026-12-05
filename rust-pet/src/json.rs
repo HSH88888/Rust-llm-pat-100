@@ -5,6 +5,7 @@
 use crate::brain::Reaction;
 use crate::net::{top_emotions, PARAM_COUNT};
 use crate::states::{state, states, State, STATE_COUNT};
+use crate::world::{World, PET_COUNT};
 
 pub fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -35,7 +36,7 @@ fn color(c: [u8; 3]) -> String {
 
 pub fn face_json(s: &State) -> String {
     format!(
-        "{{\"eye\":\"{}\",\"eyeSize\":{},\"eyeTilt\":{},\"eyeGap\":{},\"mouth\":\"{}\",\"mouthOpen\":{},\"mouthWidth\":{},\"cheek\":\"{}\",\"effect\":\"{}\",\"effectCount\":{}}}",
+        "{{\"eye\":\"{}\",\"eyeSize\":{},\"eyeTilt\":{},\"eyeGap\":{},\"mouth\":\"{}\",\"mouthOpen\":{},\"mouthWidth\":{},\"cheek\":\"{}\",\"effect\":\"{}\",\"effectCount\":{},\"ear\":\"{}\",\"earAngle\":{},\"tail\":\"{}\",\"tailWag\":{},\"paw\":{}}}",
         s.face.eye,
         num(s.face.eye_size),
         num(s.face.eye_tilt),
@@ -45,7 +46,12 @@ pub fn face_json(s: &State) -> String {
         num(s.face.mouth_width),
         s.face.cheek,
         s.face.effect,
-        s.face.effect_count
+        s.face.effect_count,
+        s.face.ear,
+        num(s.face.ear_angle),
+        s.face.tail,
+        num(s.face.tail_wag),
+        num(s.face.paw)
     )
 }
 
@@ -81,7 +87,7 @@ pub fn state_json(s: &State) -> String {
 
 pub fn states_json() -> String {
     let table = states();
-    let mut out = String::with_capacity(48_000);
+    let mut out = String::with_capacity(58_000);
     out.push('[');
     for (i, s) in table.iter().enumerate() {
         if i > 0 {
@@ -153,6 +159,68 @@ pub fn names_json() -> String {
     out
 }
 
+/// 월드 전체(10마리)를 앱에 내려준다. 펫 하나는 자기 표정 전체를 들고 있다.
+pub fn world_json(w: &World) -> String {
+    let mut pets = String::with_capacity(12_000);
+    for (i, p) in w.pets.iter().enumerate() {
+        if i > 0 {
+            pets.push(',');
+        }
+        let st = state(p.state_id as usize);
+        let mut friend = 0usize;
+        let mut best = -1.0f32;
+        for (j, a) in p.affinity.iter().enumerate() {
+            if j != i && *a > best {
+                best = *a;
+                friend = j;
+            }
+        }
+        pets.push_str(&format!(
+            "{{\"id\":{},\"name\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"energy\":{},\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"hint\":\"{}\"}}",
+            p.id,
+            esc(p.name),
+            esc(p.personality),
+            p.key,
+            color(p.color),
+            color(p.accent),
+            num(p.pos[0]),
+            num(p.pos[1]),
+            num(p.pos[2]),
+            num(p.yaw),
+            num(p.energy),
+            state_json(st),
+            num(p.confidence),
+            esc(if friend < PET_COUNT { w.pets[friend].name } else { "-" }),
+            num(best.max(0.0)),
+            esc(&p.hint)
+        ));
+    }
+    let mut log = String::with_capacity(2_000);
+    for (i, l) in w.log.iter().enumerate() {
+        if i > 0 {
+            log.push(',');
+        }
+        log.push_str(&format!(
+            "{{\"tick\":{},\"a\":{},\"b\":{},\"text\":\"{}\"}}",
+            l.tick,
+            l.a,
+            l.b,
+            esc(&l.text)
+        ));
+    }
+    format!(
+        "{{\"ok\":true,\"version\":\"{}\",\"tick\":{},\"clock\":{},\"selected\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"paramCount\":{}}}",
+        crate::VERSION,
+        w.tick,
+        num(w.clock),
+        w.selected,
+        esc(&w.summary()),
+        pets,
+        log,
+        PARAM_COUNT
+    )
+}
+
 pub fn error_json(msg: &str) -> String {
     format!("{{\"ok\":false,\"error\":\"{}\"}}", esc(msg))
 }
@@ -201,8 +269,8 @@ mod tests {
         let j = state_json(state(0));
         for key in [
             "\"id\":0",
-            "\"name\":\"기쁨·반짝임\"",
-            "\"color\":[255,196,64]",
+            "\"name\":\"기쁨·살짝\"",
+            "\"color\":[255,207,98]",
             "\"face\":{",
             "\"eye\":\"happy_arc\"",
             "\"motion\":{",
@@ -213,15 +281,15 @@ mod tests {
     }
 
     #[test]
-    fn all_100_states_are_in_the_list() {
+    fn all_120_states_are_in_the_list() {
         let j = states_json();
         assert!(j.starts_with('['));
         assert!(j.ends_with(']'));
-        for id in 0..100 {
+        for id in 0..120 {
             assert!(j.contains(&format!("\"id\":{id},")), "id {id}");
         }
         // 대략적인 크기 — 앱이 한 번에 받아도 부담 없음
-        assert!(j.len() < 60_000, "{}", j.len());
+        assert!(j.len() < 70_000, "{}", j.len());
     }
 
     #[test]
@@ -233,7 +301,7 @@ mod tests {
         assert!(j.contains("\"face\":{"));
         assert!(j.contains("\"top\":["));
         assert!(j.contains("\"learned\":false"));
-        assert!(j.contains("\"paramCount\":36596"));
+        assert!(j.contains("\"paramCount\":64248"));
         // 중괄호 짝이 맞는지
         let mut depth = 0i32;
         let mut in_str = false;
@@ -261,11 +329,47 @@ mod tests {
     }
 
     #[test]
+    fn world_json_has_all_ten_pets_and_a_log() {
+        let mut w = World::new();
+        w.hear(&crate::brain::PetBrain::in_memory(), "안녕");
+        let j = world_json(&w);
+        assert!(j.contains("\"ok\":true"));
+        assert_eq!(j.matches("\"personality\":").count(), 10);
+        assert_eq!(j.matches("\"state\":{").count(), 10);
+        for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {
+            assert!(j.contains(name), "missing {name}");
+        }
+        let mut depth = 0i32;
+        let mut in_str = false;
+        let mut esc = false;
+        for c in j.chars() {
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if c == '\\' {
+                    esc = true;
+                } else if c == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match c {
+                '"' => in_str = true,
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                _ => {}
+            }
+            assert!(depth >= 0, "unbalanced world json");
+        }
+        assert_eq!(depth, 0);
+    }
+
+    #[test]
     fn version_json_reports_shape() {
         let j = version_json();
-        assert!(j.contains("\"states\":100"));
-        assert!(j.contains("\"inputs\":576"));
-        assert!(j.contains("\"hidden\":48"));
-        assert!(j.contains("\"params\":36596"));
+        assert!(j.contains("\"states\":120"));
+        assert!(j.contains("\"inputs\":656"));
+        assert!(j.contains("\"hidden\":64"));
+        assert!(j.contains("\"params\":64248"));
     }
 }

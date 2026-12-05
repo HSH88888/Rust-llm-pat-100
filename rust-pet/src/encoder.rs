@@ -5,25 +5,25 @@
 //! 2. 한글 자모 trigram — "좋아"와 "좋았어"가 같은 어간을 공유한다는 걸 잡는다.
 //! 3. 감정 단서 사전 채널 — 핵심어·부정·강조·문장부호를 명시적으로 올린다.
 //!
-//! 결과는 576차원 특징 벡터 하나. 추론은 이 벡터와 32,596개 가중치의 곱셈뿐이라
+//! 결과는 656차원 특징 벡터 하나. 추론은 이 벡터와 6만여 개 가중치의 곱셈뿐이라
 //! 휴대폰에서도 1ms를 넘지 않는다.
 
 use crate::lexicon::{AMPLIFIERS, CUES, GREETINGS, NEGATIONS, SOFTENERS};
 
 /// 입력 특징 차원
-pub const DIM: usize = 576;
+pub const DIM: usize = 656;
 
 // 해싱 버킷 구간
 const UNI: (usize, usize) = (0, 96);
 const BI: (usize, usize) = (96, 256);
 const TRI: (usize, usize) = (256, 384);
 const JAMO: (usize, usize) = (384, 512);
-/// 감정 단서 채널 (10감정 × 4)
+/// 감정 단서 채널 (30감정 × 4)
 pub const CUES_AT: usize = 512;
 /// 감정 단서 채널 수
-pub const CUE_DIM: usize = 40;
+pub const CUE_DIM: usize = 120;
 /// 문장 구조 채널
-const STRUCT_AT: usize = 552;
+const STRUCT_AT: usize = 632;
 
 const ONSET: [char; 19] = [
     'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
@@ -147,7 +147,7 @@ fn emoji_count(text: &str) -> usize {
         .count()
 }
 
-/// 말 한 마디를 576차원 특징으로.
+/// 말 한 마디를 656차원 특징으로.
 pub fn encode(text: &str) -> [f32; DIM] {
     let mut v = [0.0f32; DIM];
     let norm = normalize(text);
@@ -315,8 +315,8 @@ mod tests {
         let joy = encode("진짜 너무 행복해");
         let sad = encode("너무 힘들고 슬퍼");
         assert!(joy[CUES_AT] > 0.5, "joy channel {}", joy[CUES_AT]);
-        assert!(sad[CUES_AT + 8 * 4] > 0.5, "comfort channel {}", sad[CUES_AT + 8 * 4]);
-        assert!(joy[CUES_AT + 8 * 4] < 0.1);
+        assert!(sad[CUES_AT + 21 * 4] > 0.5, "comfort channel {}", sad[CUES_AT + 21 * 4]);
+        assert!(joy[CUES_AT + 21 * 4] < 0.1);
     }
 
     #[test]

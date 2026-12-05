@@ -55,4 +55,21 @@ public final class NativePet {
     public static native String nativeStateName(int id);
 
     public static native void nativeClose(long handle);
+
+    // ---- 3D 월드(10마리) ----
+    public static native long nativeWorldOpen(String dir);
+
+    public static native String nativeWorld(long handle);
+
+    public static native String nativeWorldTick(long handle, float seconds);
+
+    public static native String nativeWorldSay(long handle, String text);
+
+    public static native String nativeWorldTeach(long handle, String text, int petIndex, int stateId);
+
+    public static native String nativeWorldSelect(long handle, int petIndex);
+
+    public static native String nativeWorldReset(long handle);
+
+    public static native boolean nativeWorldSave(long handle);
 }

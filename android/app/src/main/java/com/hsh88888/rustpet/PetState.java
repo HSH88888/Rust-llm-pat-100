@@ -3,7 +3,7 @@ package com.hsh88888.rustpet;
 import java.util.List;
 import java.util.Map;
 
-/** 러스트가 내려준 100개 상태 중 하나의 완전한 표정·움직임 파라미터. */
+/** 러스트가 내려준 120개 상태 중 하나의 완전한 표정·귀/꼬리·움직임 파라미터. */
 public final class PetState {
     public int id;
     public String name = "";
@@ -24,6 +24,11 @@ public final class PetState {
     public String cheek = "none";
     public String effect = "none";
     public int effectCount = 0;
+    public String ear = "perk";
+    public float earAngle = 22f;
+    public String tail = "wag";
+    public float tailWag = 0.5f;
+    public float paw = 0.2f;
 
     // 움직임
     public float bounce = 0.1f;
@@ -56,6 +61,11 @@ public final class PetState {
         st.cheek = MiniJson.str(face.get("cheek"), st.cheek);
         st.effect = MiniJson.str(face.get("effect"), st.effect);
         st.effectCount = MiniJson.i(face.get("effectCount"), st.effectCount);
+        st.ear = MiniJson.str(face.get("ear"), st.ear);
+        st.earAngle = MiniJson.f(face.get("earAngle"), st.earAngle);
+        st.tail = MiniJson.str(face.get("tail"), st.tail);
+        st.tailWag = MiniJson.f(face.get("tailWag"), st.tailWag);
+        st.paw = MiniJson.f(face.get("paw"), st.paw);
 
         Map<String, Object> motion = MiniJson.asObject(m.get("motion"));
         st.bounce = MiniJson.f(motion.get("bounce"), st.bounce);
@@ -106,6 +116,11 @@ public final class PetState {
         s.cheek = cheek;
         s.effect = effect;
         s.effectCount = effectCount;
+        s.ear = ear;
+        s.earAngle = earAngle;
+        s.tail = tail;
+        s.tailWag = tailWag;
+        s.paw = paw;
         s.bounce = bounce;
         s.tremor = tremor;
         s.breathHz = breathHz;

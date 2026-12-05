@@ -75,7 +75,7 @@ fn seed_is_trained_and_reacts_to_unseen_sentences() {
     let mut ok = 0;
     for &(text, emotion) in HELDOUT {
         let r = b.react(text);
-        if r.state / 10 == emotion {
+        if r.state / rust_pet::states::VARIANT_COUNT == emotion {
             ok += 1;
         }
     }
@@ -84,12 +84,12 @@ fn seed_is_trained_and_reacts_to_unseen_sentences() {
 }
 
 #[test]
-fn all_one_hundred_states_are_exposed_to_the_app() {
+fn all_one_hundred_twenty_states_are_exposed_to_the_app() {
     let json = rust_pet::json::states_json();
-    assert_eq!(json.matches("\"face\":{").count(), 100);
-    assert_eq!(json.matches("\"motion\":{").count(), 100);
-    assert!(json.contains("기쁨·반짝임"));
-    assert!(json.contains("경계·빙글"));
+    assert_eq!(json.matches("\"face\":{").count(), 120);
+    assert_eq!(json.matches("\"motion\":{").count(), 120);
+    assert!(json.contains("기쁨·조금"));
+    assert!(json.contains("지침·아주"));
 }
 
 #[test]
@@ -104,10 +104,11 @@ fn no_network_or_platform_hacks_in_source() {
 
 #[test]
 fn version_and_shape_are_reported() {
-    assert_eq!(rust_pet::VERSION, "1.0.0");
-    assert_eq!(rust_pet::states::states().len(), 100);
-    assert_eq!(rust_pet::brain::INPUT_DIM, 576);
-    assert_eq!(rust_pet::net::HIDDEN, 48);
-    assert_eq!(rust_pet::net::OUT, 100);
-    assert_eq!(rust_pet::net::PARAM_COUNT, 36_596);
+    assert_eq!(rust_pet::VERSION, "1.0.1");
+    assert_eq!(rust_pet::states::states().len(), 120);
+    assert_eq!(rust_pet::states::EMOTION_COUNT, 30);
+    assert_eq!(rust_pet::brain::INPUT_DIM, 656);
+    assert_eq!(rust_pet::net::HIDDEN, 64);
+    assert_eq!(rust_pet::net::OUT, 120);
+    assert_eq!(rust_pet::net::PARAM_COUNT, 64_248);
 }

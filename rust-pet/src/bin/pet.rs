@@ -9,6 +9,7 @@ use std::io::{self, BufRead, Write};
 use rust_pet::brain::{PetBrain, Reaction};
 use rust_pet::net::{top_emotions, OUT};
 use rust_pet::states::{state, states};
+use rust_pet::world::World;
 
 fn print_reaction(r: &Reaction) {
     let s = state(r.state);
@@ -37,7 +38,7 @@ fn main() {
     let mut brain = PetBrain::in_memory();
 
     if args.is_empty() || args[0] == "--demo" {
-        println!("🐾 rust-pet v{} — 100개 상태, 파라미터 {}개\n", rust_pet::VERSION, brain.param_count());
+        println!("🐾 rust-pet v{} — 120개 상태, 파라미터 {}개\n", rust_pet::VERSION, brain.param_count());
         for line in [
             "안녕",
             "오늘 진짜 기분 좋아!",
@@ -53,16 +54,47 @@ fn main() {
             print_reaction(&brain.react(line));
             println!();
         }
-        println!("상태 100개: {} … {}", states()[0].name, states()[99].name);
+        println!("상태 120개: {} … {}", states()[0].name, states()[119].name);
+        return;
+    }
+
+    if args[0] == "--world" {
+        let text = if args.len() > 1 {
+            args[1..].join(" ")
+        } else {
+            "오늘 너무 졸려 죽겠어".to_string()
+        };
+        let brain = PetBrain::in_memory();
+        let mut w = World::new();
+        println!("🐾 10마리 3D 월드 — \"{text}\"");
+        w.hear(&brain, &text);
+        for p in &w.pets {
+            println!(
+                "  {:<4} {:<6} → {:<10} (x {:+.2}, z {:+.2})",
+                p.name,
+                p.personality,
+                state(p.state_id as usize).name,
+                p.pos[0],
+                p.pos[2]
+            );
+        }
+        for _ in 0..40 {
+            w.tick(1.0);
+        }
+        println!("\n30초 생활 후 교류:");
+        for l in w.log.iter().rev().take(6).collect::<Vec<_>>().into_iter().rev() {
+            println!("  · {}", l.text);
+        }
+        println!("\n요약: {}", w.summary());
         return;
     }
 
     if args[0] == "--table" {
-        println!("| id | 상태 | 색 | 눈 | 입 | 볼 | 이펙트 | 바운스 | 떨림 | 호흡Hz | 파동 |");
-        println!("|---:|---|---|---|---|---|---|---:|---:|---:|---:|");
+        println!("| id | 상태 | 색 | 눈 | 입 | 볼 | 이펙트 | 귀 | 꼬리 | 바운스 | 떨림 | 호흡Hz | 파동 |");
+        println!("|---:|---|---|---|---|---|---|---|---|---:|---:|---:|---:|");
         for s in states() {
             println!(
-                "| {} | {} | #{:02X}{:02X}{:02X} | {} {:.2} | {} {:.2} | {} | {} ×{} | {:.2} | {:.2} | {:.2} | {:.2} |",
+                "| {} | {} | #{:02X}{:02X}{:02X} | {} {:.2} | {} {:.2} | {} | {} ×{} | {} {:.0}° | {} {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |",
                 s.id,
                 s.name,
                 s.color[0], s.color[1], s.color[2],
@@ -70,6 +102,8 @@ fn main() {
                 s.face.mouth, s.face.mouth_open,
                 s.face.cheek,
                 s.face.effect, s.face.effect_count,
+                s.face.ear, s.face.ear_angle,
+                s.face.tail, s.face.tail_wag,
                 s.motion.bounce, s.motion.tremor, s.motion.breath_hz, s.motion.ripple
             );
         }

@@ -9,18 +9,25 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.Typeface;
 import android.util.AttributeSet;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 60fps 2D 펫 캔버스.
+ * 60fps 3D 펫 월드 캔버스 (외부 3D 라이브러리 없이 직접 투영).
  *
- * 러스트가 내려준 100개 상태의 파라미터(눈·입·볼·이펙트·바운스·떨림·호흡·파동)를
- * 그대로 그린다. 말풍선은 없다. 표정과 색과 움직임이 전부다.
+ * 10마리의 귀여운 동물 펫이 바닥 위를 걸어 다니고, 가까워지면 서로 마주 본다.
+ * 손가락으로 드래그해 공간을 돌리고, 두 손가락으로 확대/축소하며, 펫을 탭해 고른다.
+ * 원형/사각형 디스플레이 프레임은 그대로 유지된다.
  */
 public class PetView extends View {
-    private static final int BG_TOP = 0xFFFFFBF2;
+    public interface OnPetTap {
+        void onPetTap(int petIndex);
+    }
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -31,34 +38,49 @@ public class PetView extends View {
     private final RectF rect = new RectF();
     private final RectF rect2 = new RectF();
 
-    private PetState target = new PetState();
-    private PetState shown = new PetState();
+    private final List<WorldPet> pets = new ArrayList<>();
+    private int selected = 0;
     private boolean circle = true;
+    private boolean focus = false;
     private boolean listening = false;
+    private PetState single = null;
     private float listenLevel = 0f;
+
+    private float camYaw = 0.55f;
+    private float camPitch = 0.42f;
+    private float camZoom = 1f;
+    private float downX, downY;
+    private float lastX, lastY;
+    private boolean dragging;
+    private long downAt;
+    private ScaleGestureDetector scaleDetector;
+
+    private OnPetTap tapListener;
 
     private long startNanos = System.nanoTime();
     private long lastNanos = 0L;
-
-    private Shader bodyShader;
-    private int bodyShaderKey;
-    private Shader bgShader;
-    private int bgShaderKey;
-    private Shader glowShader;
-    private int glowShaderKey;
     private int lastW, lastH;
+    private Shader bgShader;
+    private int bgKey;
+
+    // 투영 결과 재사용 버퍼(프레임당 할당 없이)
+    private final float[] sx = new float[16];
+    private final float[] sy = new float[16];
+    private final float[] depth = new float[16];
+    private final float[] persp = new float[16];
+    private final Integer[] order = new Integer[16];
 
     public PetView(Context context) {
         super(context);
-        init();
+        init(context);
     }
 
     public PetView(Context context, AttributeSet attrs) {
         super(context, attrs);
-        init();
+        init(context);
     }
 
-    private void init() {
+    private void init(Context context) {
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
         fill.setStyle(Paint.Style.FILL);
         line.setStyle(Paint.Style.STROKE);
@@ -66,21 +88,64 @@ public class PetView extends View {
         line.setStrokeJoin(Paint.Join.ROUND);
         glow.setStyle(Paint.Style.STROKE);
         glow.setStrokeCap(Paint.Cap.ROUND);
-        text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        shown = target.copy();
+        text.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+        scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                camZoom = PetMath.clamp(camZoom * d.getScaleFactor(), 0.6f, 2.2f);
+                invalidate();
+                return true;
+            }
+        });
     }
 
-    public void setState(PetState s, boolean animate) {
-        if (s == null) return;
-        target = s;
-        if (!animate) {
-            shown = s.copy();
-        }
+    public void setOnPetTap(OnPetTap listener) {
+        this.tapListener = listener;
+    }
+
+    /** 가르치기 미리보기 — 이 한 상태만 크게 보여 준다. */
+    public void setSingleState(PetState s) {
+        this.single = s;
         invalidate();
     }
 
-    public PetState state() {
-        return target;
+    public void setWorld(WorldSnapshot w, boolean animate) {
+        if (w == null || !w.ok) return;
+        if (pets.size() != w.pets.size()) {
+            pets.clear();
+            pets.addAll(w.pets);
+            for (WorldPet p : pets) {
+                p.shownX = p.x;
+                p.shownZ = p.z;
+                p.shownYaw = p.yaw;
+            }
+        } else {
+            for (int i = 0; i < pets.size(); i++) {
+                WorldPet old = pets.get(i);
+                WorldPet fresh = w.pets.get(i);
+                fresh.shownX = animate ? old.shownX : fresh.x;
+                fresh.shownZ = animate ? old.shownZ : fresh.z;
+                fresh.shownYaw = animate ? old.shownYaw : fresh.yaw;
+                pets.set(i, fresh);
+            }
+        }
+        selected = Math.max(0, Math.min(pets.size() - 1, w.selected));
+        invalidate();
+    }
+
+    public WorldPet pet(int i) {
+        if (pets.isEmpty()) return null;
+        return pets.get(Math.max(0, Math.min(pets.size() - 1, i)));
+    }
+
+    public int selected() {
+        return selected;
+    }
+
+    public void select(int i) {
+        if (pets.isEmpty()) return;
+        selected = Math.max(0, Math.min(pets.size() - 1, i));
+        invalidate();
     }
 
     public void setShape(boolean circle) {
@@ -90,6 +155,15 @@ public class PetView extends View {
 
     public boolean isCircle() {
         return circle;
+    }
+
+    public void setFocus(boolean focus) {
+        this.focus = focus;
+        invalidate();
+    }
+
+    public boolean isFocus() {
+        return focus;
     }
 
     public void setListening(boolean listening) {
@@ -103,6 +177,96 @@ public class PetView extends View {
 
     private float dp(float v) {
         return v * getResources().getDisplayMetrics().density;
+    }
+
+    // ------------------------------------------------------------ 입력
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        scaleDetector.onTouchEvent(e);
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = lastX = e.getX();
+                downY = lastY = e.getY();
+                downAt = System.currentTimeMillis();
+                dragging = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!scaleDetector.isInProgress()) {
+                    float dx = e.getX() - lastX;
+                    float dy = e.getY() - lastY;
+                    if (Math.abs(e.getX() - downX) > dp(6) || Math.abs(e.getY() - downY) > dp(6)) {
+                        dragging = true;
+                    }
+                    camYaw += dx * 0.010f;
+                    camPitch = PetMath.clamp(camPitch + dy * 0.006f, 0.10f, 1.05f);
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    invalidate();
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                long took = System.currentTimeMillis() - downAt;
+                if (!dragging && took < 450) {
+                    pickAt(e.getX(), e.getY());
+                }
+                dragging = false;
+                return true;
+            default:
+                return super.onTouchEvent(e);
+        }
+    }
+
+    private void pickAt(float x, float y) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w == 0 || h == 0) return;
+        float cx = w / 2f;
+        float cy = h / 2f;
+        float R = Math.min(w, h) / 2f - dp(8);
+        computeProjection(cx, cy, R);
+        int best = -1;
+        float bestD = dp(52);
+        for (int i = 0; i < pets.size(); i++) {
+            // 펫 몸통 중심(발 위 1.2u)
+            float px = sx[i];
+            float py = sy[i] - R * 0.09f * persp[i] * camZoom * 3.2f;
+            float d = (float) Math.hypot(x - px, y - py);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        if (best >= 0) {
+            selected = best;
+            invalidate();
+            if (tapListener != null) tapListener.onPetTap(best);
+        }
+    }
+
+    // ------------------------------------------------------------ 그리기
+
+    private void computeProjection(float cx, float cy, float R) {
+        float cyaw = (float) Math.cos(camYaw);
+        float syaw = (float) Math.sin(camYaw);
+        float cp = (float) Math.cos(camPitch);
+        float sp = (float) Math.sin(camPitch);
+        float scale = R * 0.42f * camZoom;
+        float dist = 5.6f;
+        float floorY = cy + R * 0.16f;
+        int n = pets.size();
+        for (int i = 0; i < n; i++) {
+            WorldPet p = pets.get(i);
+            float x1 = p.shownX * cyaw - p.shownZ * syaw;
+            float z1 = p.shownX * syaw + p.shownZ * cyaw;
+            float y2 = -p.y * cp - z1 * sp;
+            float z2 = -p.y * sp + z1 * cp;
+            float k = dist / Math.max(0.5f, dist + z2);
+            sx[i] = cx + x1 * scale * k;
+            sy[i] = floorY + y2 * scale * k;
+            depth[i] = z2;
+            persp[i] = k;
+        }
     }
 
     @Override
@@ -119,47 +283,37 @@ public class PetView extends View {
         if (w != lastW || h != lastH) {
             lastW = w;
             lastH = h;
-            bodyShader = null;
             bgShader = null;
         }
 
-        interpolate(dt);
-        float listenTarget = listening ? 1f : 0f;
-        listenLevel = PetMath.approach(listenLevel, listenTarget, 8f, dt);
-        drawScene(canvas, t, w, h);
+        for (WorldPet p : pets) {
+            p.shownX = PetMath.approach(p.shownX, p.x, 4.5f, dt);
+            p.shownZ = PetMath.approach(p.shownZ, p.z, 4.5f, dt);
+            p.shownYaw = PetMath.approach(p.shownYaw, p.yaw, 5f, dt);
+        }
+        listenLevel = PetMath.approach(listenLevel, listening ? 1f : 0f, 8f, dt);
+
+        float cx = w / 2f;
+        float cy = h / 2f;
+        float R = Math.min(w, h) / 2f - dp(8);
+        buildFrame(w, h);
+
+        canvas.save();
+        canvas.clipPath(clipPath);
+        drawBackground(canvas, t, w, h, R);
+        if (single != null) {
+            drawSingle(canvas, t, cx, cy, R);
+        } else if (focus) {
+            drawFocus(canvas, t, cx, cy, R);
+        } else {
+            computeProjection(cx, cy, R);
+            drawFloor(canvas, cx, cy, R);
+            drawWorld(canvas, t, cx, cy, R);
+        }
+        if (listenLevel > 0.01f) drawListening(canvas, t, cx, cy, R);
+        canvas.restore();
+        drawFrameStroke(canvas, w, h);
         postInvalidateOnAnimation();
-    }
-
-    private void interpolate(float dt) {
-        shown.eyeSize = PetMath.approach(shown.eyeSize, target.eyeSize, 9f, dt);
-        shown.eyeTilt = PetMath.approach(shown.eyeTilt, target.eyeTilt, 7f, dt);
-        shown.eyeGap = PetMath.approach(shown.eyeGap, target.eyeGap, 7f, dt);
-        shown.mouthOpen = PetMath.approach(shown.mouthOpen, target.mouthOpen, 9f, dt);
-        shown.mouthWidth = PetMath.approach(shown.mouthWidth, target.mouthWidth, 7f, dt);
-        shown.bounce = PetMath.approach(shown.bounce, target.bounce, 6f, dt);
-        shown.tremor = PetMath.approach(shown.tremor, target.tremor, 6f, dt);
-        shown.breathHz = PetMath.approach(shown.breathHz, target.breathHz, 3f, dt);
-        shown.ripple = PetMath.approach(shown.ripple, target.ripple, 5f, dt);
-        shown.tilt = PetMath.approach(shown.tilt, target.tilt, 6f, dt);
-        shown.spin = PetMath.approach(shown.spin, target.spin, 4f, dt);
-        shown.blinkRate = PetMath.approach(shown.blinkRate, target.blinkRate, 3f, dt);
-        shown.color = lerpColor(shown.color, target.color, dt * 5f);
-        shown.accent = lerpColor(shown.accent, target.accent, dt * 5f);
-        shown.bg = lerpColor(shown.bg, target.bg, dt * 5f);
-        shown.eye = target.eye;
-        shown.mouth = target.mouth;
-        shown.cheek = target.cheek;
-        shown.effect = target.effect;
-        shown.effectCount = target.effectCount;
-    }
-
-    private int[] lerpColor(int[] a, int[] b, float k) {
-        float t = PetMath.clamp(k, 0f, 1f);
-        return new int[]{
-                Math.round(PetMath.lerp(a[0], b[0], t)),
-                Math.round(PetMath.lerp(a[1], b[1], t)),
-                Math.round(PetMath.lerp(a[2], b[2], t))
-        };
     }
 
     private void buildFrame(int w, int h) {
@@ -175,76 +329,210 @@ public class PetView extends View {
         }
     }
 
-    private void drawScene(Canvas canvas, float t, int w, int h) {
-        buildFrame(w, h);
-        float cx = w / 2f;
-        float cy = h / 2f;
-        float R = Math.min(w, h) / 2f - dp(8);
+    private int stateColor() {
+        WorldPet p = pet(selected);
+        if (p == null) return 0xFFFFC440;
+        return PetArt.rgb(p.state.color, 0xFFFFC440);
+    }
 
-        canvas.save();
-        canvas.clipPath(clipPath);
-
-        drawBackground(canvas, t, w, h, R);
-        drawRipples(canvas, t, cx, cy, R);
-        if (listenLevel > 0.01f) drawListening(canvas, t, cx, cy, R);
-        drawPet(canvas, t, cx, cy, R);
-        drawEffects(canvas, t, cx, cy, R);
-
-        canvas.restore();
-
-        drawFrameStroke(canvas, t, w, h);
+    private int stateBG() {
+        WorldPet p = pet(selected);
+        if (p == null) return 0xFFFFF7DE;
+        return PetArt.rgb(p.state.bg, 0xFFFFF7DE);
     }
 
     private void drawBackground(Canvas canvas, float t, int w, int h, float R) {
-        int bg = PetMath.rgb(shown.bg, BG_TOP);
+        int bg = stateBG();
         int key = bg ^ (w * 31 + h);
-        if (bgShader == null || bgShaderKey != key) {
-            bgShader = new LinearGradient(0, 0, w, h,
-                    PetMath.lighten(bg, 0.35f), bg, Shader.TileMode.CLAMP);
-            bgShaderKey = key;
+        if (bgShader == null || bgKey != key) {
+            int top = PetArt.lighten(bg, 0.45f);
+            bgShader = new LinearGradient(0, 0, w * 0.7f, h,
+                    top, bg, Shader.TileMode.CLAMP);
+            bgKey = key;
         }
         fill.setShader(bgShader);
         canvas.drawRect(0, 0, w, h, fill);
         fill.setShader(null);
 
-        // 위쪽 부드러운 빛 (프레임마다 새로 만들지 않도록 캐시)
-        int gkey = w * 31 + h * 7 + Math.round(R);
-        if (glowShader == null || glowShaderKey != gkey) {
-            glowShader = new RadialGradient(w * 0.32f, h * 0.18f, R * 1.2f,
-                    0x44FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
-            glowShaderKey = gkey;
-        }
-        glow.setShader(glowShader);
+        // 가운데 은은한 빛
+        int accent = PetArt.rgb(pet(selected) == null ? null : pet(selected).accent, 0xFFFFEC96);
         glow.setStyle(Paint.Style.FILL);
-        canvas.drawCircle(w * 0.32f, h * 0.18f, R * 1.2f, glow);
-        glow.setShader(null);
+        glow.setColor(PetArt.withAlpha(PetArt.lighten(accent, 0.6f), 0.35f));
+        canvas.drawCircle(w * 0.5f, h * 0.28f, R * 0.95f, glow);
         glow.setStyle(Paint.Style.STROKE);
     }
 
-    private void drawRipples(Canvas canvas, float t, float cx, float cy, float R) {
-        float amount = PetMath.clamp(shown.ripple, 0f, 1f);
-        if (amount <= 0.01f) return;
-        int accent = PetMath.rgb(shown.accent, 0xFFFFE9A8);
-        glow.setStrokeWidth(dp(1.6f));
-        for (int i = 0; i < 4; i++) {
-            float phase = PetMath.wavePhase(t, shown.breathHz, i, 4);
-            float r = R * (0.18f + 0.92f * phase);
-            float alpha = (1f - phase) * 0.30f * amount;
-            glow.setColor(PetMath.withAlpha(accent, alpha));
+    private void drawFloor(Canvas canvas, float cx, float cy, float R) {
+        float cyaw = (float) Math.cos(camYaw);
+        float syaw = (float) Math.sin(camYaw);
+        float cp = (float) Math.cos(camPitch);
+        float sp = (float) Math.sin(camPitch);
+        float scale = R * 0.42f * camZoom;
+        float dist = 5.6f;
+        float floorY = cy + R * 0.16f;
+        int accent = PetArt.rgb(pet(selected) == null ? null : pet(selected).accent, 0xFFFFE9A8);
+
+        // 바닥 원판
+        path.reset();
+        int seg = 28;
+        for (int i = 0; i <= seg; i++) {
+            double a = i * Math.PI * 2 / seg;
+            float wx = (float) Math.cos(a) * 2.55f;
+            float wz = (float) Math.sin(a) * 2.55f;
+            float x1 = wx * cyaw - wz * syaw;
+            float z1 = wx * syaw + wz * cyaw;
+            float y2 = -z1 * sp;
+            float z2 = z1 * cp;
+            float k = dist / Math.max(0.5f, dist + z2);
+            float px = cx + x1 * scale * k;
+            float py = floorY + y2 * scale * k;
+            if (i == 0) path.moveTo(px, py);
+            else path.lineTo(px, py);
+        }
+        path.close();
+        fill.setColor(PetArt.withAlpha(PetArt.lighten(accent, 0.72f), 0.55f));
+        canvas.drawPath(path, fill);
+        line.setStrokeWidth(dp(1.2f));
+        line.setColor(PetArt.withAlpha(PetArt.darken(accent, 0.10f), 0.55f));
+        canvas.drawPath(path, line);
+
+        // 격자
+        line.setStrokeWidth(dp(0.9f));
+        for (int g = -4; g <= 4; g++) {
+            float gx = g * 0.62f;
+            for (int seg2 = 0; seg2 < 2; seg2++) {
+                float ax;
+                float az;
+                float bx2;
+                float bz;
+                if (seg2 == 0) {
+                    ax = gx;
+                    az = -2.55f;
+                    bx2 = gx;
+                    bz = 2.55f;
+                } else {
+                    ax = -2.55f;
+                    az = gx;
+                    bx2 = 2.55f;
+                    bz = gx;
+                }
+                float[] a = project(ax, az, cx, floorY, scale, cyaw, syaw, cp, sp, dist);
+                float[] b = project(bx2, bz, cx, floorY, scale, cyaw, syaw, cp, sp, dist);
+                float alpha = 0.10f + 0.10f * (1f - Math.min(1f, Math.abs(a[2]) / 4f));
+                line.setColor(PetArt.withAlpha(PetArt.darken(accent, 0.25f), alpha));
+                canvas.drawLine(a[0], a[1], b[0], b[1], line);
+            }
+        }
+
+        // 선택된 펫 발밑 링
+        WorldPet sel = pet(selected);
+        if (sel != null && selected < pets.size()) {
+            float x1 = sel.shownX * cyaw - sel.shownZ * syaw;
+            float z1 = sel.shownX * syaw + sel.shownZ * cyaw;
+            float y2 = -z1 * sp;
+            float z2 = z1 * cp;
+            float k = dist / Math.max(0.5f, dist + z2);
+            float px = cx + x1 * scale * k;
+            float py = floorY + y2 * scale * k;
+            float rx = R * 0.085f * k;
+            glow.setStrokeWidth(dp(2.4f));
+            glow.setColor(PetArt.withAlpha(stateColor(), 0.75f));
+            canvas.drawOval(px - rx, py - rx * 0.36f, px + rx, py + rx * 0.36f, glow);
+        }
+    }
+
+    private float[] project(float wx, float wz, float cx, float floorY, float scale,
+                            float cyaw, float syaw, float cp, float sp, float dist) {
+        float x1 = wx * cyaw - wz * syaw;
+        float z1 = wx * syaw + wz * cyaw;
+        float y2 = -z1 * sp;
+        float z2 = z1 * cp;
+        float k = dist / Math.max(0.5f, dist + z2);
+        return new float[]{cx + x1 * scale * k, floorY + y2 * scale * k, z2};
+    }
+
+    private void drawWorld(Canvas canvas, float t, float cx, float cy, float R) {
+        int n = pets.size();
+        if (n == 0) return;
+        for (int i = 0; i < n; i++) order[i] = i;
+        // 먼 펫부터(z 큰 것부터) 그린다 — 깊이 정렬
+        for (int a = 1; a < n; a++) {
+            Integer key = order[a];
+            int b = a - 1;
+            while (b >= 0 && depth[order[b]] < depth[key]) {
+                order[b + 1] = order[b];
+                b--;
+            }
+            order[b + 1] = key;
+        }
+
+        for (int idx = 0; idx < n; idx++) {
+            int i = order[idx];
+            WorldPet p = pets.get(i);
+            float k = persp[i];
+            float u = R * 0.050f * k * camZoom;
+            float alpha = PetMath.clamp(0.68f + 0.32f * k, 0.55f, 1f);
+            float bob = (float) Math.sin(t * (1.6 + p.state.bounce * 2.2) + i) * u * 0.10f * p.state.bounce;
+            float px = sx[i];
+            float py = sy[i] - 1.80f * u + bob;
+            PetArt.draw(canvas, fill, line, text, path, p.state, PetArt.rgb(p.color, 0xFFFFC48C),
+                    PetArt.rgb(p.accent, 0xFFFFE7C0), px, py, u, alpha, t + i * 0.7f);
+            PetArt.drawEffects(canvas, fill, line, text, path, p.state, px, py - u * 0.2f, u, t + i, alpha);
+            if (i == selected) {
+                line.setStrokeWidth(dp(2.2f));
+                line.setColor(PetArt.withAlpha(stateColor(), 0.9f));
+                canvas.drawCircle(px, py - 1.15f * u, 1.34f * u, line);
+            }
+        }
+    }
+
+    private void drawSingle(Canvas canvas, float t, float cx, float cy, float R) {
+        float u = R * 0.26f;
+        PetArt.draw(canvas, fill, line, text, path, single, PetArt.rgb(single.color, 0xFFFFC48C),
+                PetArt.rgb(single.accent, 0xFFFFE7C0), cx, cy + R * 0.32f, u, 1f, t);
+        PetArt.drawEffects(canvas, fill, line, text, path, single, cx, cy + R * 0.32f, u, t, 1f);
+    }
+
+    private void drawFocus(Canvas canvas, float t, float cx, float cy, float R) {
+        WorldPet p = pet(selected);
+        if (p == null) return;
+        float u = R * 0.30f;
+        float bob = (float) Math.sin(t * (1.2 + p.state.breathHz * 1.4)) * u * 0.05f * (0.4f + p.state.bounce);
+        PetArt.draw(canvas, fill, line, text, path, p.state, PetArt.rgb(p.color, 0xFFFFC48C),
+                PetArt.rgb(p.accent, 0xFFFFE7C0), cx, cy + R * 0.30f + bob, u, 1f, t);
+        PetArt.drawEffects(canvas, fill, line, text, path, p.state, cx, cy + R * 0.30f + bob, u, t, 1f);
+
+        // 이름표
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor(0xCC3A2E3C);
+        text.setTextSize(R * 0.085f);
+        canvas.drawText(p.name, cx, cy - R * 0.62f, text);
+        text.setTextSize(R * 0.052f);
+        text.setColor(0x993A2E3C);
+        canvas.drawText(p.personality + " · " + p.state.name, cx, cy - R * 0.52f, text);
+    }
+
+    private void drawListening(Canvas canvas, float t, float cx, float cy, float R) {
+        int accent = PetArt.rgb(pet(selected) == null ? null : pet(selected).accent, 0xFFFFEC96);
+        glow.setStrokeWidth(dp(2f));
+        for (int i = 0; i < 3; i++) {
+            float phase = ((t * 0.7f) + i / 3f) % 1f;
+            float r = R * (0.35f + 1.0f * phase);
+            float alpha = (1f - phase) * 0.45f * listenLevel;
+            glow.setColor(PetArt.withAlpha(accent, alpha));
             canvas.drawCircle(cx, cy, r, glow);
         }
     }
 
-    private void drawFrameStroke(Canvas canvas, float t, int w, int h) {
-        int color = PetMath.rgb(shown.color, 0xFFFFC440);
-        int accent = PetMath.rgb(shown.accent, 0xFFFFEC96);
+    private void drawFrameStroke(Canvas canvas, int w, int h) {
+        int color = stateColor();
+        int accent = PetArt.rgb(pet(selected) == null ? null : pet(selected).accent, 0xFFFFEC96);
         line.setStrokeWidth(dp(3.2f));
-        line.setColor(PetMath.withAlpha(PetMath.darken(color, 0.25f), 0.85f));
+        line.setColor(PetArt.withAlpha(PetArt.darken(color, 0.25f), 0.85f));
         buildFrame(w, h);
         canvas.drawPath(clipPath, line);
-        // 안쪽 얇은 광택
         line.setStrokeWidth(dp(1f));
-        line.setColor(PetMath.withAlpha(PetMath.lighten(accent, 0.5f), 0.7f));
+        line.setColor(PetArt.withAlpha(PetArt.lighten(accent, 0.5f), 0.7f));
         canvas.save();
         canvas.clipPath(clipPath);
         float pad = dp(12);
@@ -256,494 +544,5 @@ public class PetView extends View {
             canvas.drawRoundRect(rect2, radius, radius, line);
         }
         canvas.restore();
-    }
-
-    // ------------------------------------------------------------------ 펫 몸
-
-    private void drawPet(Canvas canvas, float t, float cx, float cy, float R) {
-        float bodyW = R * 1.22f;
-        float bodyH = R * 1.12f;
-        float bounce = PetMath.bounce(t, Math.max(0.4f, shown.breathHz * 0.9f), shown.bounce, 0f);
-        float breathe = PetMath.breathe(t, shown.breathHz) * R * 0.014f;
-        float shake = PetMath.tremor(t, shown.tremor) * R * 0.02f;
-        float y = cy + dp(4) + breathe - bounce * R * 0.16f;
-        float x = cx + shake;
-
-        int color = PetMath.rgb(shown.color, 0xFFFFC440);
-        int accent = PetMath.rgb(shown.accent, 0xFFFFEC96);
-        int key = color ^ (accent * 7);
-        if (bodyShader == null || bodyShaderKey != key) {
-            bodyShader = new RadialGradient(0, 0, bodyW * 0.62f,
-                    PetMath.lighten(accent, 0.25f), PetMath.darken(color, 0.10f), Shader.TileMode.CLAMP);
-            bodyShaderKey = key;
-        }
-
-        // 그림자
-        fill.setColor(0x22000000);
-        canvas.drawOval(x - bodyW * 0.42f, y + bodyH * 0.40f,
-                x + bodyW * 0.42f, y + bodyH * 0.52f, fill);
-
-        canvas.save();
-        canvas.rotate(shown.tilt, x, y);
-
-        // 몸통(살짝 달걀형)
-        float bw = bodyW / 2f;
-        float bh = bodyH / 2f;
-        path.reset();
-        path.moveTo(x, y - bh);
-        path.cubicTo(x + bw * 0.92f, y - bh * 0.92f, x + bw, y + bh * 0.35f, x, y + bh * 0.98f);
-        path.cubicTo(x - bw, y + bh * 0.35f, x - bw * 0.92f, y - bh * 0.92f, x, y - bh);
-        path.close();
-
-        fill.setShader(bodyShader);
-        canvas.save();
-        canvas.translate(x, y);
-        path.offset(-x, -y);
-        canvas.drawPath(path, fill);
-        path.offset(x, y);
-        canvas.restore();
-        fill.setShader(null);
-
-        // 위쪽 하이라이트
-        fill.setColor(PetMath.withAlpha(PetMath.lighten(accent, 0.65f), 0.55f));
-        canvas.drawOval(x - bw * 0.52f, y - bh * 0.74f, x + bw * 0.02f, y - bh * 0.22f, fill);
-
-        // 귀(듣는 중이면 살짝 커진다)
-        drawEars(canvas, t, x, y, bw, bh);
-
-        drawFace(canvas, t, x, y, bw, bh);
-        canvas.restore();
-    }
-
-    private void drawEars(Canvas canvas, float t, float x, float y, float bw, float bh) {
-        int accent = PetMath.rgb(shown.accent, 0xFFFFEC96);
-        int color = PetMath.rgb(shown.color, 0xFFFFC440);
-        float wobble = listenLevel * (float) Math.sin(t * 6f) * 0.12f;
-        float size = 1f + listenLevel * 0.25f + wobble;
-        fill.setColor(PetMath.withAlpha(PetMath.darken(color, 0.05f), 0.95f));
-        canvas.save();
-        canvas.rotate(-18f, x - bw * 0.52f, y - bh * 0.72f);
-        canvas.drawOval(x - bw * 0.72f, y - bh * (0.95f * size),
-                x - bw * 0.36f, y - bh * 0.55f, fill);
-        canvas.restore();
-        canvas.save();
-        canvas.rotate(18f, x + bw * 0.52f, y - bh * 0.72f);
-        canvas.drawOval(x + bw * 0.36f, y - bh * (0.95f * size),
-                x + bw * 0.72f, y - bh * 0.55f, fill);
-        canvas.restore();
-        fill.setColor(PetMath.withAlpha(PetMath.lighten(accent, 0.3f), 0.9f));
-        canvas.save();
-        canvas.rotate(-18f, x - bw * 0.52f, y - bh * 0.72f);
-        canvas.drawOval(x - bw * 0.66f, y - bh * (0.88f * size),
-                x - bw * 0.42f, y - bh * 0.62f, fill);
-        canvas.restore();
-        canvas.save();
-        canvas.rotate(18f, x + bw * 0.52f, y - bh * 0.72f);
-        canvas.drawOval(x + bw * 0.42f, y - bh * (0.88f * size),
-                x + bw * 0.66f, y - bh * 0.62f, fill);
-        canvas.restore();
-    }
-
-    // ------------------------------------------------------------------ 얼굴
-
-    private void drawFace(Canvas canvas, float t, float x, float y, float bw, float bh) {
-        float blink = PetMath.blinkOpenness(t, shown.blinkRate);
-        float eyeR = bw * 0.155f * PetMath.clamp(shown.eyeSize, 0.5f, 1.9f);
-        float gap = bw * 0.40f * PetMath.clamp(shown.eyeGap, 0.8f, 1.3f);
-        float eyeY = y - bh * 0.13f;
-
-        drawEye(canvas, x - gap, eyeY, eyeR, shown.eye, true, blink);
-        drawEye(canvas, x + gap, eyeY, eyeR, shown.eye, false, blink);
-
-        drawCheek(canvas, x, y, bw, bh);
-        drawMouth(canvas, x, y + bh * 0.34f, bw, t);
-    }
-
-    private void drawEye(Canvas canvas, float ex, float ey, float r, String shape, boolean left, float blink) {
-        int color = 0xFF2E2634;
-        float open = PetMath.clamp(blink, 0.06f, 1f);
-        canvas.save();
-        canvas.translate(ex, ey);
-        canvas.rotate(shown.eyeTilt);
-        canvas.scale(1f, open);
-
-        fill.setColor(color);
-        line.setColor(color);
-        line.setStrokeWidth(Math.max(dp(2f), r * 0.42f));
-
-        switch (shape == null ? "round" : shape) {
-            case "happy_arc":
-            case "crescent":
-            case "closed": {
-                rect.set(-r * 1.15f, -r * 0.7f, r * 1.15f, r * 0.95f);
-                if (shape.equals("closed")) {
-                    line.setStrokeWidth(Math.max(dp(2f), r * 0.34f));
-                    canvas.drawArc(rect, 200f, 140f, false, line);
-                } else {
-                    canvas.drawArc(rect, 200f, 140f, false, line);
-                }
-                break;
-            }
-            case "wink": {
-                if (left) {
-                    canvas.drawCircle(0, 0, r, fill);
-                    fill.setColor(0x99FFFFFF);
-                    canvas.drawCircle(-r * 0.28f, -r * 0.32f, r * 0.34f, fill);
-                } else {
-                    rect.set(-r * 1.1f, -r * 0.7f, r * 1.1f, r * 0.85f);
-                    canvas.drawArc(rect, 200f, 140f, false, line);
-                }
-                break;
-            }
-            case "wide": {
-                fill.setColor(0xFFFFFFFF);
-                canvas.drawCircle(0, 0, r * 1.12f, fill);
-                fill.setColor(color);
-                canvas.drawCircle(0, r * 0.05f, r * 0.68f, fill);
-                fill.setColor(0xFFFFFFFF);
-                canvas.drawCircle(-r * 0.28f, -r * 0.22f, r * 0.22f, fill);
-                break;
-            }
-            case "half": {
-                path.reset();
-                rect2.set(-r, -r, r, r);
-                path.addArc(rect2, 0f, 180f);
-                path.close();
-                canvas.drawPath(path, fill);
-                line.setStrokeWidth(Math.max(dp(1.6f), r * 0.22f));
-                canvas.drawLine(-r, 0, r, 0, line);
-                break;
-            }
-            case "squint": {
-                rect2.set(-r * 1.15f, -r * 0.36f, r * 1.15f, r * 0.36f);
-                canvas.drawOval(rect2, fill);
-                break;
-            }
-            case "cross": {
-                line.setStrokeWidth(Math.max(dp(2.4f), r * 0.36f));
-                canvas.drawLine(-r * 0.9f, -r * 0.9f, r * 0.9f, r * 0.9f, line);
-                canvas.drawLine(-r * 0.9f, r * 0.9f, r * 0.9f, -r * 0.9f, line);
-                break;
-            }
-            case "spiral": {
-                line.setStrokeWidth(Math.max(dp(1.6f), r * 0.18f));
-                for (int i = 1; i <= 2; i++) {
-                    canvas.drawCircle(0, 0, r * 0.42f * i, line);
-                }
-                canvas.drawLine(0, 0, r * 0.8f, 0, line);
-                break;
-            }
-            case "star": {
-                fill.setColor(0xFFFFC93C);
-                starPath(path, 0, 0, r * 1.2f, r * 0.5f, 5);
-                canvas.drawPath(path, fill);
-                fill.setColor(0x88FFFFFF);
-                canvas.drawCircle(-r * 0.2f, -r * 0.2f, r * 0.18f, fill);
-                break;
-            }
-            case "dot": {
-                canvas.drawCircle(0, 0, r * 0.5f, fill);
-                break;
-            }
-            case "tear": {
-                canvas.drawCircle(0, 0, r, fill);
-                fill.setColor(0xFF8FD8FF);
-                dropPath(path, 0, r * 1.6f, r * 0.35f);
-                canvas.drawPath(path, fill);
-                break;
-            }
-            default: { // round
-                canvas.drawCircle(0, 0, r, fill);
-                fill.setColor(0x99FFFFFF);
-                canvas.drawCircle(-r * 0.28f, -r * 0.32f, r * 0.34f, fill);
-            }
-        }
-        canvas.restore();
-    }
-
-    private void drawMouth(Canvas canvas, float x, float y, float bw, float t) {
-        int color = 0xFF2E2634;
-        float mw = bw * 0.36f * PetMath.clamp(shown.mouthWidth, 0.6f, 1.6f);
-        float open = PetMath.clamp(shown.mouthOpen, 0f, 1f);
-        float mh = bw * (0.10f + open * 0.24f);
-        line.setColor(color);
-        line.setStrokeWidth(Math.max(dp(2f), bw * 0.045f));
-        fill.setColor(color);
-
-        switch (shown.mouth == null ? "smile" : shown.mouth) {
-            case "open_smile":
-            case "grin": {
-                path.reset();
-                path.moveTo(x - mw, y - mh * 0.15f);
-                path.quadTo(x, y + mh * (shown.mouth.equals("grin") ? 1.5f : 1.2f), x + mw, y - mh * 0.15f);
-                path.quadTo(x, y - mh * 0.05f, x - mw, y - mh * 0.15f);
-                path.close();
-                canvas.drawPath(path, fill);
-                fill.setColor(0xFFF58FA0);
-                canvas.drawOval(x - mw * 0.45f, y + mh * 0.35f, x + mw * 0.45f, y + mh * 0.95f, fill);
-                break;
-            }
-            case "small_o": {
-                canvas.drawCircle(x, y + mh * 0.2f, mw * 0.22f * (0.6f + open), fill);
-                break;
-            }
-            case "gasp": {
-                canvas.drawOval(x - mw * 0.42f, y - mh * 0.2f, x + mw * 0.42f, y + mh * 1.3f, fill);
-                break;
-            }
-            case "wavy": {
-                line.setStrokeWidth(Math.max(dp(2f), bw * 0.04f));
-                path.reset();
-                float step = mw * 0.5f;
-                path.moveTo(x - mw, y);
-                path.quadTo(x - step * 0.5f, y - mh * 0.8f, x, y);
-                path.quadTo(x + step * 0.5f, y + mh * 0.8f, x + mw, y);
-                canvas.drawPath(path, line);
-                break;
-            }
-            case "flat": {
-                canvas.drawLine(x - mw * 0.6f, y, x + mw * 0.6f, y, line);
-                break;
-            }
-            case "pout": {
-                rect.set(x - mw * 0.55f, y - mh * 0.7f, x + mw * 0.55f, y + mh * 0.6f);
-                canvas.drawArc(rect, 200f, 140f, false, line);
-                break;
-            }
-            case "frown": {
-                rect.set(x - mw * 0.7f, y - mh * 0.8f, x + mw * 0.7f, y + mh * 0.8f);
-                canvas.drawArc(rect, 200f, 140f, false, line);
-                break;
-            }
-            case "cat": {
-                float r = mw * 0.5f;
-                rect.set(x - r * 1.0f, y - r * 0.5f, x, y + r * 0.6f);
-                canvas.drawArc(rect, 20f, 140f, false, line);
-                rect.set(x, y - r * 0.5f, x + r * 1.0f, y + r * 0.6f);
-                canvas.drawArc(rect, 20f, 140f, false, line);
-                break;
-            }
-            case "tongue": {
-                rect.set(x - mw, y - mh * 0.8f, x + mw, y + mh * 0.9f);
-                canvas.drawArc(rect, 20f, 140f, false, line);
-                fill.setColor(0xFFF58FA0);
-                canvas.drawOval(x - mw * 0.28f, y + mh * 0.15f, x + mw * 0.28f, y + mh * 0.95f, fill);
-                break;
-            }
-            default: { // smile
-                rect.set(x - mw, y - mh * 0.75f, x + mw, y + mh * 0.9f);
-                canvas.drawArc(rect, 20f, 140f, false, line);
-            }
-        }
-    }
-
-    private void drawCheek(Canvas canvas, float x, float y, float bw, float bh) {
-        String cheek = shown.cheek == null ? "none" : shown.cheek;
-        if (cheek.equals("none")) return;
-        float cy = y + bh * 0.16f;
-        switch (cheek) {
-            case "blush": {
-                fill.setColor(0x55FF7FA0);
-                canvas.drawOval(x - bw * 0.62f, cy - bh * 0.10f, x - bw * 0.28f, cy + bh * 0.10f, fill);
-                canvas.drawOval(x + bw * 0.28f, cy - bh * 0.10f, x + bw * 0.62f, cy + bh * 0.10f, fill);
-                break;
-            }
-            case "sweat": {
-                fill.setColor(0xCC8FD8FF);
-                dropPath(path, x + bw * 0.56f, y - bh * 0.38f, bw * 0.075f);
-                canvas.drawPath(path, fill);
-                break;
-            }
-            case "anger": {
-                int red = 0xFFE4565A;
-                line.setColor(red);
-                line.setStrokeWidth(Math.max(dp(2f), bw * 0.045f));
-                float ax = x + bw * 0.52f;
-                float ay = y - bh * 0.52f;
-                float s = bw * 0.10f;
-                canvas.drawLine(ax - s, ay - s, ax + s, ay - s, line);
-                canvas.drawLine(ax + s, ay - s, ax + s, ay + s, line);
-                canvas.drawLine(ax + s, ay + s, ax - s, ay + s, line);
-                canvas.drawLine(ax - s, ay + s, ax - s, ay - s, line);
-                break;
-            }
-            case "shadow": {
-                fill.setColor(0x332E2634);
-                canvas.drawOval(x - bw * 0.42f, y - bh * 0.02f, x - bw * 0.12f, y + bh * 0.10f, fill);
-                canvas.drawOval(x + bw * 0.12f, y - bh * 0.02f, x + bw * 0.42f, y + bh * 0.10f, fill);
-                break;
-            }
-            case "tear": {
-                fill.setColor(0xDD8FD8FF);
-                dropPath(path, x - bw * 0.34f, y + bh * 0.10f, bw * 0.09f);
-                canvas.drawPath(path, fill);
-                break;
-            }
-            default:
-        }
-    }
-
-    // ------------------------------------------------------------------ 이펙트
-
-    private void drawEffects(Canvas canvas, float t, float cx, float cy, float R) {
-        String effect = shown.effect == null ? "none" : shown.effect;
-        int n = Math.min(8, shown.effectCount);
-        if (effect.equals("none") || n <= 0) return;
-
-        for (int i = 0; i < n; i++) {
-            float phase = ((t * 0.16f) + i * (1f / n)) % 1f;
-            float angle = (float) (i * 2.399 + (shown.spin > 0.3f ? t * 1.6f : 0));
-            float orbit = R * (0.62f + 0.10f * (i % 3));
-            float ex = cx + (float) Math.cos(angle) * orbit;
-            float ey = cy - R * 0.10f + (float) Math.sin(angle) * orbit * 0.55f
-                    + PetMath.rise(phase) * R * 0.45f;
-            float alpha = PetMath.fadeInOut(phase) * 0.92f;
-            float scale = (0.65f + 0.35f * (float) Math.sin(t * 2.4f + i)) * R * 0.055f;
-            drawEffect(canvas, effect, ex, ey, scale, alpha, t + i, angle);
-        }
-    }
-
-    private void drawEffect(Canvas canvas, String effect, float x, float y, float s,
-                            float alpha, float t, float angle) {
-        int color;
-        switch (effect) {
-            case "heart":
-                fill.setColor(PetMath.withAlpha(0xFFFF6F91, alpha));
-                heartPath(path, x, y, s);
-                canvas.drawPath(path, fill);
-                return;
-            case "note":
-                color = 0xFF5B6EE1;
-                fill.setColor(PetMath.withAlpha(color, alpha));
-                canvas.drawCircle(x - s * 0.25f, y + s * 0.35f, s * 0.42f, fill);
-                line.setColor(PetMath.withAlpha(color, alpha));
-                line.setStrokeWidth(Math.max(dp(1.5f), s * 0.18f));
-                canvas.drawLine(x + s * 0.12f, y + s * 0.3f, x + s * 0.12f, y - s * 0.9f, line);
-                canvas.drawLine(x + s * 0.12f, y - s * 0.9f, x + s * 0.75f, y - s * 0.65f, line);
-                return;
-            case "question":
-                text.setColor(PetMath.withAlpha(0xFF8A63D2, alpha));
-                text.setTextSize(s * 2.1f);
-                text.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText("?", x, y, text);
-                return;
-            case "bolt": {
-                fill.setColor(PetMath.withAlpha(0xFFFFC93C, alpha));
-                path.reset();
-                path.moveTo(x, y - s);
-                path.lineTo(x + s * 0.7f, y - s * 0.1f);
-                path.lineTo(x + s * 0.15f, y - s * 0.1f);
-                path.lineTo(x + s * 0.5f, y + s);
-                path.lineTo(x - s * 0.65f, y - s * 0.35f);
-                path.lineTo(x - s * 0.05f, y - s * 0.35f);
-                path.close();
-                canvas.drawPath(path, fill);
-                return;
-            }
-            case "zzz": {
-                text.setColor(PetMath.withAlpha(0xFF6B6B95, alpha));
-                text.setTextAlign(Paint.Align.CENTER);
-                text.setTextSize(s * (1.0f + 0.45f * (t % 1f)));
-                canvas.drawText("z", x, y, text);
-                return;
-            }
-            case "sparkle": {
-                line.setColor(PetMath.withAlpha(0xFFFFF3A6, alpha));
-                line.setStrokeWidth(Math.max(dp(1.2f), s * 0.22f));
-                canvas.drawLine(x - s * 0.8f, y, x + s * 0.8f, y, line);
-                canvas.drawLine(x, y - s * 0.8f, x, y + s * 0.8f, line);
-                canvas.drawLine(x - s * 0.4f, y - s * 0.4f, x + s * 0.4f, y + s * 0.4f, line);
-                canvas.drawLine(x - s * 0.4f, y + s * 0.4f, x + s * 0.4f, y - s * 0.4f, line);
-                return;
-            }
-            case "star": {
-                fill.setColor(PetMath.withAlpha(0xFFFFD34D, alpha));
-                canvas.save();
-                canvas.rotate((float) Math.toDegrees(angle) + t * 40f, x, y);
-                starPath(path, x, y, s * 1.1f, s * 0.45f, 5);
-                canvas.drawPath(path, fill);
-                canvas.restore();
-                return;
-            }
-            case "drop": {
-                fill.setColor(PetMath.withAlpha(0xFF8FD8FF, alpha));
-                dropPath(path, x, y, s * 0.85f);
-                canvas.drawPath(path, fill);
-                return;
-            }
-            case "anger": {
-                line.setColor(PetMath.withAlpha(0xFFE4565A, alpha));
-                line.setStrokeWidth(Math.max(dp(1.6f), s * 0.24f));
-                for (int k = 0; k < 4; k++) {
-                    double a = Math.PI / 2 * k + Math.PI / 4;
-                    canvas.drawLine(x + (float) Math.cos(a) * s * 0.35f,
-                            y + (float) Math.sin(a) * s * 0.35f,
-                            x + (float) Math.cos(a) * s,
-                            y + (float) Math.sin(a) * s, line);
-                }
-                return;
-            }
-            case "cloud": {
-                fill.setColor(PetMath.withAlpha(0xFFB7C2D6, alpha));
-                canvas.drawCircle(x - s * 0.6f, y, s * 0.6f, fill);
-                canvas.drawCircle(x, y - s * 0.3f, s * 0.75f, fill);
-                canvas.drawCircle(x + s * 0.6f, y, s * 0.6f, fill);
-                canvas.drawRect(x - s * 0.6f, y, x + s * 0.6f, y + s * 0.55f, fill);
-                return;
-            }
-            default:
-        }
-    }
-
-    private void drawListening(Canvas canvas, float t, float cx, float cy, float R) {
-        int accent = PetMath.rgb(shown.accent, 0xFFFFEC96);
-        glow.setStrokeWidth(dp(2f));
-        for (int i = 0; i < 3; i++) {
-            float phase = ((t * 0.7f) + i / 3f) % 1f;
-            float r = R * (0.35f + 1.0f * phase);
-            float alpha = (1f - phase) * 0.45f * listenLevel;
-            glow.setColor(PetMath.withAlpha(accent, alpha));
-            canvas.drawCircle(cx, cy, r, glow);
-        }
-        // 상단 마이크 표시
-        fill.setColor(PetMath.withAlpha(0xFFFFFFFF, 0.75f * listenLevel));
-        float bx = cx - dp(18);
-        float by = cy - R * 0.72f;
-        for (int i = 0; i < 4; i++) {
-            float h = dp(6f + 10f * Math.abs((float) Math.sin(t * 5f + i * 0.8f)));
-            canvas.drawRoundRect(bx + i * dp(10), by - h / 2, bx + i * dp(10) + dp(5), by + h / 2,
-                    dp(2), dp(2), fill);
-        }
-    }
-
-    // ------------------------------------------------------------------ 도형 헬퍼
-
-    private void heartPath(Path p, float x, float y, float s) {
-        p.reset();
-        p.moveTo(x, y + s * 0.85f);
-        p.cubicTo(x - s * 1.25f, y - s * 0.15f, x - s * 0.55f, y - s * 1.0f, x, y - s * 0.35f);
-        p.cubicTo(x + s * 0.55f, y - s * 1.0f, x + s * 1.25f, y - s * 0.15f, x, y + s * 0.85f);
-        p.close();
-    }
-
-    private void starPath(Path p, float x, float y, float outer, float inner, int points) {
-        p.reset();
-        for (int i = 0; i < points * 2; i++) {
-            double a = -Math.PI / 2 + i * Math.PI / points;
-            float r = (i % 2 == 0) ? outer : inner;
-            float px = x + (float) Math.cos(a) * r;
-            float py = y + (float) Math.sin(a) * r;
-            if (i == 0) p.moveTo(px, py);
-            else p.lineTo(px, py);
-        }
-        p.close();
-    }
-
-    private void dropPath(Path p, float x, float y, float s) {
-        p.reset();
-        p.moveTo(x, y - s * 1.3f);
-        p.cubicTo(x + s * 1.0f, y - s * 0.2f, x + s * 0.75f, y + s * 0.8f, x, y + s * 0.8f);
-        p.cubicTo(x - s * 0.75f, y + s * 0.8f, x - s * 1.0f, y - s * 0.2f, x, y - s * 1.3f);
-        p.close();
     }
 }

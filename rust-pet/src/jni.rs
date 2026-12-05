@@ -6,14 +6,15 @@
 //! `--features jni-host` 로 PC에서 빌드하면 같은 심볼을 실제 JDK JVM에 올려 시험할 수 있다
 //! (tests/jni_host/ 참고). 인덱스가 틀리면 그 자리에서 죽으므로, 호스트 JVM 검증이 곧 회귀 테스트다.
 
-use std::ffi::{c_char, c_void, CStr, CString};
 use std::collections::HashSet;
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use crate::brain::PetBrain;
 use crate::json;
 use crate::states::{state, STATE_COUNT};
+use crate::world::{World, PET_COUNT};
 
 pub type JniEnv = *const *const usize;
 type JObject = *mut c_void;
@@ -56,8 +57,14 @@ pub unsafe fn new_string(env: JniEnv, s: &str) -> JString {
     unsafe { f(env, c.as_ptr()) }
 }
 
+/// 한 핸들 = 한 펫의 언어 두뇌 + 10마리 월드.
+struct Session {
+    brain: PetBrain,
+    world: World,
+}
+
 struct Handle {
-    brain: Mutex<PetBrain>,
+    session: Mutex<Session>,
 }
 
 /// 살아 있는 핸들 목록. 닫힌 핸들(또는 엉뚱한 값)로 들어온 호출이 해제된 메모리를
@@ -87,10 +94,10 @@ macro_rules! json_guard {
     };
 }
 
-fn with_brain(h: i64, f: impl FnOnce(&mut PetBrain) -> String) -> String {
+fn with_session(h: i64, f: impl FnOnce(&mut Session) -> String) -> String {
     match handle_ref(h) {
-        Some(handle) => match handle.brain.lock() {
-            Ok(mut b) => f(&mut b),
+        Some(handle) => match handle.session.lock() {
+            Ok(mut s) => f(&mut s),
             Err(_) => json::error_json("brain lock poisoned"),
         },
         None => json::error_json("pet not open"),
@@ -112,12 +119,47 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeOpen(
     dir: JString,
 ) -> i64 {
     let path = unsafe { get_string(env, dir) };
-    let brain = match path {
-        Some(p) if !p.trim().is_empty() => PetBrain::open(&PathBuf::from(p)),
-        _ => PetBrain::in_memory(),
+    let session = match path {
+        Some(p) if !p.trim().is_empty() => {
+            let d = PathBuf::from(p);
+            Session {
+                brain: PetBrain::open(&d),
+                world: World::open(&d),
+            }
+        }
+        _ => Session {
+            brain: PetBrain::in_memory(),
+            world: World::in_memory(),
+        },
     };
     let handle = Box::new(Handle {
-        brain: Mutex::new(brain),
+        session: Mutex::new(session),
+    });
+    let raw = Box::into_raw(handle) as i64;
+    if let Ok(mut set) = live().lock() {
+        set.insert(raw);
+    }
+    raw
+}
+
+/// 월드만 여는 핸들 — 서비스가 쓴다. 두뇌를 메모리로만 들고 있어서 닫아도
+/// 앱이 가르친 `pet_brain.bin` 을 덮어쓰지 않는다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldOpen(
+    env: JniEnv,
+    _class: JObject,
+    dir: JString,
+) -> i64 {
+    let path = unsafe { get_string(env, dir) };
+    let world = match path {
+        Some(p) if !p.trim().is_empty() => World::open(&PathBuf::from(p)),
+        _ => World::in_memory(),
+    };
+    let handle = Box::new(Handle {
+        session: Mutex::new(Session {
+            brain: PetBrain::in_memory(),
+            world,
+        }),
     });
     let raw = Box::into_raw(handle) as i64;
     if let Ok(mut set) = live().lock() {
@@ -134,8 +176,8 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeReact(
     text: JString,
 ) -> JString {
     let text = unsafe { get_string(env, text) }.unwrap_or_default();
-    json_guard!(env, with_brain(handle, |b| {
-        let r = b.react(&text);
+    json_guard!(env, with_session(handle, |s| {
+        let r = s.brain.react(&text);
         json::reaction_json(&r)
     }))
 }
@@ -150,8 +192,8 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeLearn(
 ) -> JString {
     let text = unsafe { get_string(env, text) }.unwrap_or_default();
     let target = target.max(0) as usize % STATE_COUNT;
-    json_guard!(env, with_brain(handle, |b| {
-        let r = b.learn_reaction(&text, target);
+    json_guard!(env, with_session(handle, |s| {
+        let r = s.brain.learn_reaction(&text, target);
         json::reaction_json(&r)
     }))
 }
@@ -164,8 +206,8 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativePraise(
     text: JString,
 ) -> JString {
     let text = unsafe { get_string(env, text) }.unwrap_or_default();
-    json_guard!(env, with_brain(handle, |b| {
-        let r = b.praise(&text);
+    json_guard!(env, with_session(handle, |s| {
+        let r = s.brain.praise(&text);
         json::reaction_json(&r)
     }))
 }
@@ -176,9 +218,9 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeReset(
     _class: JObject,
     handle: i64,
 ) -> JString {
-    json_guard!(env, with_brain(handle, |b| {
-        b.reset();
-        let r = b.initial();
+    json_guard!(env, with_session(handle, |s| {
+        s.brain.reset();
+        let r = s.brain.initial();
         json::reaction_json(&r)
     }))
 }
@@ -189,8 +231,8 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeSave(
     _class: JObject,
     handle: i64,
 ) -> u8 {
-    match handle_ref(handle).and_then(|h| h.brain.lock().ok()) {
-        Some(b) => match b.save() {
+    match handle_ref(handle).and_then(|h| h.session.lock().ok()) {
+        Some(s) => match s.brain.save() {
             Ok(saved) => saved as u8,
             Err(_) => 0,
         },
@@ -230,9 +272,9 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeStats(
     _class: JObject,
     handle: i64,
 ) -> JString {
-    json_guard!(env, with_brain(handle, |b| {
-        let (steps, corrections, praise) = b.counts();
-        json::stats_json(steps, corrections, praise, b.mood_state(), b.learned)
+    json_guard!(env, with_session(handle, |s| {
+        let (steps, corrections, praise) = s.brain.counts();
+        json::stats_json(steps, corrections, praise, s.brain.mood_state(), s.brain.learned)
     }))
 }
 
@@ -242,8 +284,8 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeInitial(
     _class: JObject,
     handle: i64,
 ) -> JString {
-    json_guard!(env, with_brain(handle, |b| {
-        let r = b.initial();
+    json_guard!(env, with_session(handle, |s| {
+        let r = s.brain.initial();
         json::reaction_json(&r)
     }))
 }
@@ -270,7 +312,124 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeClose(
     let known = live().lock().map(|mut set| set.remove(&handle)).unwrap_or(false);
     if known {
         unsafe {
+            // 닫기 전에 지금까지의 생활을 저장한다.
+            if let Some(h) = (handle as *const Handle).as_ref() {
+                if let Ok(s) = h.session.lock() {
+                    let _ = s.brain.save();
+                    let _ = s.world.save();
+                }
+            }
             drop(Box::from_raw(handle as *mut Handle));
         }
+    }
+}
+
+// ---------------------------------------------------------------- 3D 월드
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorld(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| json::world_json(&s.world)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTick(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    seconds: f32,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| {
+        s.world.catch_up(seconds);
+        if s.world.tick % 8 == 0 {
+            let _ = s.world.save();
+        }
+        json::world_json(&s.world)
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSay(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    text: JString,
+) -> JString {
+    let text = unsafe { get_string(env, text) }.unwrap_or_default();
+    json_guard!(env, with_session(handle, |s| {
+        s.world.hear(&s.brain, &text);
+        let _ = s.world.save();
+        json::world_json(&s.world)
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTeach(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    text: JString,
+    pet_index: i32,
+    state_id: i32,
+) -> JString {
+    let text = unsafe { get_string(env, text) }.unwrap_or_default();
+    let pet = if pet_index < 0 {
+        None
+    } else {
+        Some(pet_index as usize % PET_COUNT)
+    };
+    let state = state_id.max(0) as usize % STATE_COUNT;
+    json_guard!(env, with_session(handle, |s| {
+        s.world.teach(&mut s.brain, &text, pet, state);
+        let _ = s.world.save();
+        json::world_json(&s.world)
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSelect(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    pet_index: i32,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| {
+        s.world.selected = if pet_index < 0 {
+            s.world.selected
+        } else {
+            pet_index as usize % PET_COUNT
+        };
+        json::world_json(&s.world)
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldReset(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| {
+        s.brain.reset();
+        s.world.reset();
+        json::world_json(&s.world)
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSave(
+    _env: JniEnv,
+    _class: JObject,
+    handle: i64,
+) -> u8 {
+    match handle_ref(handle).and_then(|h| h.session.lock().ok()) {
+        Some(s) => match s.world.save() {
+            Ok(saved) => saved as u8,
+            Err(_) => 0,
+        },
+        None => 0,
     }
 }

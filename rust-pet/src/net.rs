@@ -1,14 +1,15 @@
-//! 초경량 판단 신경망 — 입력 576 → 은닉 48(tanh) → 출력 100(softmax).
+//! 초경량 판단 신경망 — 입력 656 → 은닉 64(tanh) → 출력 120(softmax).
 //!
-//! 파라미터 32,596개(f32 130KB). 외부 크레이트 없이 직접 포워드/역전파를 구현한다.
-//! 한 번 추론에 곱셈-덧셈 약 3만 번이라 release 빌드에서 수십 마이크로초면 끝난다.
+//! 파라미터 64,248개(f32 257KB). 외부 크레이트 없이 직접 포워드/역전파를 구현한다.
+//! 한 번 추론에 곱셈-덧셈 약 6만 번이라 release 빌드에서 수십 마이크로초면 끝난다.
 
 pub use crate::encoder::{CUES_AT, CUE_DIM};
 use crate::encoder::DIM as IN;
 use crate::rng::Rng;
+use crate::states::{EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
 
-pub const HIDDEN: usize = 48;
-pub const OUT: usize = 100;
+pub const HIDDEN: usize = 64;
+pub const OUT: usize = STATE_COUNT;
 /// 파라미터 수 = 입력·은닉 + 은닉·출력 + 편향
 pub const PARAM_COUNT: usize = IN * HIDDEN + HIDDEN + OUT * HIDDEN + OUT + OUT * CUE_DIM;
 
@@ -58,7 +59,7 @@ impl Net {
             for c in 0..CUE_DIM {
                 let e = c / 4;
                 let kind = c % 4;
-                u[i * CUE_DIM + c] = if i / 10 == e {
+                u[i * CUE_DIM + c] = if i / VARIANT_COUNT == e {
                     match kind {
                         0 => 4.0,
                         1 => 2.8,
@@ -223,27 +224,27 @@ pub fn argmax(v: &[f32; OUT]) -> usize {
     best
 }
 
-/// 감정별 확률 합(변주 10개를 모두 더한 값)
-pub fn emotion_sums(v: &[f32; OUT]) -> [f32; 10] {
-    let mut s = [0.0f32; 10];
+/// 감정별 확률 합(강도 4개를 모두 더한 값)
+pub fn emotion_sums(v: &[f32; OUT]) -> [f32; EMOTION_COUNT] {
+    let mut s = [0.0f32; EMOTION_COUNT];
     for (i, p) in v.iter().enumerate() {
-        s[i / 10] += *p;
+        s[i / VARIANT_COUNT] += *p;
     }
     s
 }
 
-/// 계층적 해석: 먼저 감정(10개 합)을 고르고, 그 안에서 변주를 고른다.
+/// 계층적 해석: 먼저 감정(30개 합)을 고르고, 그 안에서 강도를 고른다.
 /// 한 감정의 변주들이 확률을 나눠 가져도 다른 감정의 한 변주가 이기지 않게 한다.
 pub fn decode(v: &[f32; OUT]) -> (usize, f32) {
     let sums = emotion_sums(v);
     let mut e = 0;
-    for i in 1..10 {
+    for i in 1..EMOTION_COUNT {
         if sums[i] > sums[e] {
             e = i;
         }
     }
-    let mut best = e * 10;
-    for i in e * 10 + 1..e * 10 + 10 {
+    let mut best = e * VARIANT_COUNT;
+    for i in e * VARIANT_COUNT + 1..e * VARIANT_COUNT + VARIANT_COUNT {
         if v[i] > v[best] {
             best = i;
         }
@@ -261,8 +262,8 @@ pub fn top_emotions(v: &[f32; OUT], k: usize) -> Vec<(usize, f32)> {
     pairs
         .into_iter()
         .map(|(e, p)| {
-            let mut best = e * 10;
-            for i in e * 10 + 1..e * 10 + 10 {
+            let mut best = e * VARIANT_COUNT;
+            for i in e * VARIANT_COUNT + 1..e * VARIANT_COUNT + VARIANT_COUNT {
                 if v[i] > v[best] {
                     best = i;
                 }
@@ -287,8 +288,8 @@ mod tests {
     #[test]
     fn parameter_count_is_as_documented() {
         let net = Net::seeded(1);
-        assert_eq!(net.param_count(), 576 * 48 + 48 + 100 * 48 + 100 + 100 * 40);
-        assert_eq!(net.param_count(), 36_596);
+        assert_eq!(net.param_count(), 656 * 64 + 64 + 120 * 64 + 120 + 120 * 120);
+        assert_eq!(net.param_count(), 64_248);
     }
 
     #[test]
@@ -337,14 +338,14 @@ mod tests {
     #[test]
     fn decode_prefers_the_emotion_whose_variants_add_up() {
         let mut p = [0.0f32; OUT];
-        for v in 0..10 {
-            p[30 + v] = 0.06; // 호기심 전체 0.60
+        for v in 0..VARIANT_COUNT {
+            p[9 * VARIANT_COUNT + v] = 0.15; // 호기심 전체 0.60
         }
-        p[71] = 0.35; // 삐짐 한 변주만 0.35
+        p[24 * VARIANT_COUNT + 2] = 0.35; // 삐짐 한 강도(많이)만 0.35
         p[0] = 0.05;
-        assert_eq!(argmax(&p), 71);
+        assert_eq!(argmax(&p), 24 * VARIANT_COUNT + 2);
         let (state, conf) = decode(&p);
-        assert_eq!(state / 10, 3);
+        assert_eq!(state / VARIANT_COUNT, 9);
         assert!((conf - 0.60).abs() < 1e-5);
     }
 

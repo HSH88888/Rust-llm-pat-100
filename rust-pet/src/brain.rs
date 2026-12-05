@@ -1,6 +1,6 @@
 //! 펫의 두뇌 — 예측·즉각 학습·기분 관성·저장.
 //!
-//! * `react`: 말 한 마디 → 100개 상태 확률 → 지금 표정. 최근 기분(mood)을 14% 섞어
+//! * `react`: 말 한 마디 → 120개 상태 확률 → 지금 표정. 최근 기분(mood)을 14% 섞어
 //!   반응이 툭툭 끊기지 않고 이어지게 한다.
 //! * `learn_reaction`: "이 말엔 이 반응이야" → Cross-Entropy 역전파 3걸음 → 즉시 저장.
 //! * `praise`: "잘했어" → 지금 고른 반응을 조금 더 강하게.
@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::corpus::seed_corpus;
 use crate::encoder::{encode, DIM};
 use crate::net::{decode, Net, OUT};
-use crate::states::{default_state, state, STATE_COUNT};
+use crate::states::{default_state, state, EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
 use crate::store::{self, Snapshot, FILE_NAME};
 use crate::teacher;
 
@@ -58,6 +58,8 @@ pub struct PetBrain {
     dir: Option<PathBuf>,
     /// 사용자가 가르친 파일을 실제로 불러왔는지
     pub learned: bool,
+    /// "이 말엔 이 상태" — 신경망이 잊지 않게 정확히 기억하는 문장 목록.
+    fixed: Vec<(String, u16)>,
 }
 
 fn seed_net() -> Net {
@@ -66,7 +68,7 @@ fn seed_net() -> Net {
     }
     // 시드 파일이 손상된 최악의 경우: 교사 규칙으로 그 자리에서 짧게 학습한다.
     // (정상 배포본에서는 절대 일어나지 않지만, 앱이 엉뚱한 얼굴로 시작하지 않게.)
-    let mut net = Net::seeded(100);
+    let mut net = Net::seeded(120);
     let mut rng = crate::rng::Rng::new(100);
     let mut corpus = seed_corpus();
     for _ in 0..6 {
@@ -84,8 +86,8 @@ fn default_mood() -> [f32; OUT] {
     let mut m = [0.0f32; OUT];
     let d = default_state();
     m[d] = 0.6;
-    for v in 0..10 {
-        m[40 + v] += 0.04;
+    for v in 0..VARIANT_COUNT {
+        m[11 * VARIANT_COUNT + v] += 0.04;
     }
     m
 }
@@ -100,6 +102,7 @@ impl PetBrain {
                 learn_steps: snap.learn_steps,
                 corrections: snap.corrections,
                 praise: snap.praise,
+                fixed: snap.fixed,
                 dir: Some(dir.to_path_buf()),
                 learned: true,
             };
@@ -112,6 +115,7 @@ impl PetBrain {
             praise: 0,
             dir: Some(dir.to_path_buf()),
             learned: false,
+            fixed: Vec::new(),
         }
     }
 
@@ -124,6 +128,7 @@ impl PetBrain {
             praise: 0,
             dir: None,
             learned: false,
+            fixed: Vec::new(),
         }
     }
 
@@ -147,6 +152,7 @@ impl PetBrain {
             learn_steps: self.learn_steps,
             corrections: self.corrections,
             praise: self.praise,
+            fixed: self.fixed.clone(),
         }
     }
 
@@ -200,19 +206,19 @@ impl PetBrain {
     fn pick(&self, x: &[f32; DIM], p: &[f32; OUT]) -> (usize, f32) {
         let sums = crate::net::emotion_sums(p);
         let mut e = 0;
-        for i in 1..10 {
+        for i in 1..EMOTION_COUNT {
             if sums[i] > sums[e] {
                 e = i;
             }
         }
         let prior = teacher::variant_prior(x);
-        let mut best = e * 10;
+        let mut best = e * VARIANT_COUNT;
         let mut best_score = -1.0;
-        for v in 0..10 {
-            let score = p[e * 10 + v] * prior[v];
+        for v in 0..VARIANT_COUNT {
+            let score = p[e * VARIANT_COUNT + v] * prior[v];
             if score > best_score {
                 best_score = score;
-                best = e * 10 + v;
+                best = e * VARIANT_COUNT + v;
             }
         }
         (best, sums[e])
@@ -225,8 +231,30 @@ impl PetBrain {
         let p = self.net.probs(&x);
         let infer_ns = t0.elapsed().as_nanos() as u64;
         let effective = self.effective(&x, &p);
-        let mixed = self.blend(&effective);
-        let (best, econ) = self.pick(&x, &mixed);
+        let mut mixed = self.blend(&effective);
+        let needle = crate::encoder::normalize(text);
+        let forced = self
+            .fixed
+            .iter()
+            .find(|(t, _)| *t == needle)
+            .map(|&(_, id)| id as usize);
+        let (best, econ) = match forced {
+            Some(id) => {
+                let id = id.min(STATE_COUNT - 1);
+                // 가르친 상태를 88%로 고정한 분포 — 다른 말을 더 가르쳐도 흔들리지 않는다.
+                let mut fixed_dist = [0.0f32; OUT];
+                fixed_dist[id] = 0.88;
+                let rest = 0.12 / (OUT - 1) as f32;
+                for i in 0..OUT {
+                    if i != id {
+                        fixed_dist[i] = rest;
+                    }
+                }
+                mixed = fixed_dist;
+                (id, 0.88)
+            }
+            None => self.pick(&x, &mixed),
+        };
         // 기분은 반응을 따라 조금씩 움직인다.
         for i in 0..OUT {
             self.mood[i] = MOOD_DECAY * self.mood[i] + (1.0 - MOOD_DECAY) * mixed[i];
@@ -254,7 +282,7 @@ impl PetBrain {
     pub fn learn_reaction(&mut self, text: &str, target: usize) -> Reaction {
         let target = target.min(STATE_COUNT - 1);
         let x = encode(text);
-        let te = teacher::target(target / 10, target % 10);
+        let te = teacher::target(target / VARIANT_COUNT, target % VARIANT_COUNT);
         let mut goal = [0.0f32; OUT];
         // 92% 는 정확히 그 상태, 8% 는 교사 규칙의 이웃 구조를 남겨 둔다.
         for i in 0..OUT {
@@ -265,6 +293,17 @@ impl PetBrain {
             last_loss = self.net.backprop(&x, &goal, 0.55, 0.10);
         }
         let _ = last_loss;
+
+        // 정확히 가르친 문장은 따로 기억한다 — 다른 문장을 더 가르쳐도 잊지 않는다.
+        let needle = crate::encoder::normalize(text);
+        if let Some(slot) = self.fixed.iter_mut().find(|(t, _)| *t == needle) {
+            slot.1 = target as u16;
+        } else {
+            self.fixed.push((needle, target as u16));
+            if self.fixed.len() > 64 {
+                self.fixed.remove(0);
+            }
+        }
 
         // 기분도 가르친 쪽으로 절반쯤 이동 — 다음 문장에서도 그 결이 남는다.
         for i in 0..OUT {
@@ -320,6 +359,7 @@ impl PetBrain {
         self.corrections = 0;
         self.praise = 0;
         self.learned = false;
+        self.fixed.clear();
         if let Some(d) = &self.dir {
             let _ = std::fs::remove_file(d.join(FILE_NAME));
             let _ = std::fs::remove_file(d.join(format!(".{}.tmp", FILE_NAME)));
@@ -389,7 +429,7 @@ mod tests {
     #[test]
     fn seed_loads_and_has_all_parameters() {
         let b = PetBrain::in_memory();
-        assert_eq!(b.param_count(), 36_596);
+        assert_eq!(b.param_count(), 64_248);
         assert_eq!(b.counts(), (0, 0, 0));
         assert!(!b.learned);
     }
@@ -401,10 +441,10 @@ mod tests {
         let sad = b.react("너무 슬프고 힘들어");
         let sleepy = b.react("너무 졸려");
         let joy = b.react("오늘 진짜 기분 좋아");
-        assert_eq!(hello.state / 10, 0, "안녕 -> {}", state_name(hello.state));
-        assert_eq!(sad.state / 10, 8, "슬픔 -> {}", state_name(sad.state));
-        assert_eq!(sleepy.state / 10, 5, "졸림 -> {}", state_name(sleepy.state));
-        assert_eq!(joy.state / 10, 0, "기쁨 -> {}", state_name(joy.state));
+        assert_eq!(hello.state / VARIANT_COUNT, 0, "안녕 -> {}", state_name(hello.state));
+        assert_eq!(sad.state / VARIANT_COUNT, 21, "슬픔 -> {}", state_name(sad.state));
+        assert_eq!(sleepy.state / VARIANT_COUNT, 13, "졸림 -> {}", state_name(sleepy.state));
+        assert_eq!(joy.state / VARIANT_COUNT, 0, "기쁨 -> {}", state_name(joy.state));
     }
 
     #[test]
@@ -442,28 +482,38 @@ mod tests {
         let mut b = PetBrain::in_memory();
         let text = "블루베리 파이 먹을래";
         let before = b.react(text).state;
-        let r = b.learn_reaction(text, 73); // 삐짐·하트
-        assert_eq!(r.state, 73, "taught state should win, got {}", state_name(r.state));
+        let r = b.learn_reaction(text, 97); // 삐짐·조금
+        assert_eq!(r.state, 97, "taught state should win, got {}", state_name(r.state));
         assert!(r.confidence() > 0.5, "{}", r.confidence());
         assert_eq!(b.counts(), (1, 1, 0));
         let again = b.react(text);
-        assert_eq!(again.state / 10, 7);
+        assert_eq!(again.state / VARIANT_COUNT, 24);
         assert!(again.confidence() > 0.3);
         assert!(b.learned);
         // 같은 표현이 아닌 비슷한 말에도 결이 남는지(과하면 안 되지만 top-3 안에는)
         let near = b.react("블루베리 파이");
         let top = crate::net::top_k(&near.probs, 5);
-        assert!(top.iter().any(|(id, _)| *id == 73) || near.state == before);
+        assert!(top.iter().any(|(id, _)| *id == 97) || near.state == before);
     }
 
     #[test]
     fn teaching_overrides_a_strong_dictionary_cue() {
         let mut b = PetBrain::in_memory();
-        assert_eq!(b.react("심심해").state / 10, 3);
-        let r = b.learn_reaction("심심해", 73);
-        assert_eq!(r.state, 73, "{}", state_name(r.state));
-        assert_eq!(b.react("심심해").state, 73);
+        assert_eq!(b.react("심심해").state / VARIANT_COUNT, 9);
+        let r = b.learn_reaction("심심해", 97);
+        assert_eq!(r.state, 97, "{}", state_name(r.state));
+        assert_eq!(b.react("심심해").state, 97);
         assert!(r.emotion_confidence() > 0.6, "{}", r.emotion_confidence());
+    }
+
+    #[test]
+    fn later_teaching_does_not_erase_earlier_ones() {
+        let mut b = PetBrain::in_memory();
+        b.learn_reaction("블루베리 파이", 97);
+        b.learn_reaction("우주선 착륙", 70);
+        assert_eq!(b.react("블루베리 파이").state, 97);
+        assert_eq!(b.react("우주선 착륙").state, 70);
+        assert_eq!(b.counts().1, 2);
     }
 
     #[test]
@@ -489,13 +539,13 @@ mod tests {
         {
             let mut b = PetBrain::open(&dir);
             assert!(!b.learned);
-            b.learn_reaction(text, 66); // 놀람·웅크림
+            b.learn_reaction(text, 70); // 놀람·많이
             assert!(dir.join(FILE_NAME).exists());
         }
         let mut b2 = PetBrain::open(&dir);
         assert!(b2.learned);
         assert_eq!(b2.counts(), (1, 1, 0));
-        assert_eq!(b2.react(text).state, 66);
+        assert_eq!(b2.react(text).state, 70);
         b2.reset();
         assert!(!dir.join(FILE_NAME).exists());
         assert!(!PetBrain::open(&dir).learned);
@@ -508,7 +558,7 @@ mod tests {
         for i in 0..20 {
             b.react(&format!("너무 졸려 {i}"));
         }
-        let r = b.learn_reaction("고양이가 춤춰", 2); // 기쁨·고개갸웃
+        let r = b.learn_reaction("고양이가 춤춰", 2); // 기쁨·많이
         assert_eq!(r.state, 2, "{}", state_name(r.state));
     }
 
@@ -519,6 +569,6 @@ mod tests {
         let s = state(r.state);
         assert_eq!(s.id as usize, r.state);
         assert_eq!(r.mood_state, b.mood_state());
-        assert_eq!(all_names().len(), 100);
+        assert_eq!(all_names().len(), 120);
     }
 }

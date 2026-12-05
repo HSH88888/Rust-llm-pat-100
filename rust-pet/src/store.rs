@@ -8,11 +8,12 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-use crate::net::{Net, CUE_DIM, HIDDEN, OUT};
 use crate::encoder::DIM as IN;
+use crate::net::{Net, CUE_DIM, HIDDEN, OUT};
+use crate::world::{LogEntry, World, WORLD_MAGIC, WORLD_VERSION, PET_COUNT};
 
 pub const MAGIC: &[u8; 8] = b"RUSTPET2";
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 4;
 pub const FILE_NAME: &str = "pet_brain.bin";
 
 pub struct Snapshot {
@@ -21,6 +22,8 @@ pub struct Snapshot {
     pub learn_steps: u32,
     pub corrections: u32,
     pub praise: u32,
+    /// "이 말엔 이 상태" — 정확히 가르친 문장 목록
+    pub fixed: Vec<(String, u16)>,
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -56,6 +59,12 @@ pub fn encode(snap: &Snapshot) -> Vec<u8> {
     out.extend_from_slice(&snap.learn_steps.to_le_bytes());
     out.extend_from_slice(&snap.corrections.to_le_bytes());
     out.extend_from_slice(&snap.praise.to_le_bytes());
+    out.extend_from_slice(&(snap.fixed.len() as u32).to_le_bytes());
+    for (text, id) in &snap.fixed {
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
     let sum = fnv1a(&out);
     out.extend_from_slice(&sum.to_le_bytes());
     out
@@ -84,12 +93,8 @@ pub fn decode(bytes: &[u8]) -> Option<Snapshot> {
         return None;
     }
 
-    let n_params = IN * HIDDEN + HIDDEN + OUT * HIDDEN + OUT + OUT * CUE_DIM;
-    let body_end = at + n_params * 4 + OUT * 4 + 12;
-    if bytes.len() != body_end + 8 {
-        return None;
-    }
-    let want = u64::from_le_bytes(bytes[body_end..body_end + 8].try_into().ok()?);
+    let body_end = bytes.len() - 8;
+    let want = u64::from_le_bytes(bytes[body_end..].try_into().ok()?);
     if fnv1a(&bytes[..body_end]) != want {
         return None;
     }
@@ -116,6 +121,28 @@ pub fn decode(bytes: &[u8]) -> Option<Snapshot> {
     let corrections = u32::from_le_bytes(bytes[at..at + 4].try_into().ok()?);
     at += 4;
     let praise = u32::from_le_bytes(bytes[at..at + 4].try_into().ok()?);
+    at += 4;
+    let n_fixed = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+    at += 4;
+    if n_fixed > 64 {
+        return None;
+    }
+    let mut fixed = Vec::with_capacity(n_fixed);
+    for _ in 0..n_fixed {
+        let id = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+        at += 2;
+        let len = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+        at += 4;
+        if len > 512 {
+            return None;
+        }
+        let text = String::from_utf8(bytes.get(at..at + len)?.to_vec()).ok()?;
+        at += len;
+        fixed.push((text, id));
+    }
+    if at != body_end {
+        return None;
+    }
 
     if w1
         .iter()
@@ -134,6 +161,7 @@ pub fn decode(bytes: &[u8]) -> Option<Snapshot> {
         learn_steps,
         corrections,
         praise,
+        fixed,
     })
 }
 
@@ -168,6 +196,176 @@ pub fn load_file(path: &Path) -> Option<Snapshot> {
     decode(&bytes)
 }
 
+// ---------------------------------------------------------------- 월드 저장
+
+/// 10마리 펫의 위치·기분·친밀도·교류 로그를 한 파일에 담는다.
+pub fn encode_world(w: &World) -> Vec<u8> {
+    let mut out = Vec::with_capacity(48_000);
+    out.extend_from_slice(WORLD_MAGIC);
+    out.extend_from_slice(&WORLD_VERSION.to_le_bytes());
+    out.extend_from_slice(&w.tick.to_le_bytes());
+    out.extend_from_slice(&w.clock.to_le_bytes());
+    out.extend_from_slice(&(w.selected as u32).to_le_bytes());
+    out.extend_from_slice(&(w.pets.len() as u32).to_le_bytes());
+    for p in &w.pets {
+        for v in p.pos.iter().chain(p.vel.iter()) {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&p.yaw.to_le_bytes());
+        out.extend_from_slice(&p.energy.to_le_bytes());
+        out.extend_from_slice(&p.state_id.to_le_bytes());
+        for m in p.mood.iter() {
+            out.extend_from_slice(&m.to_le_bytes());
+        }
+        for a in p.affinity.iter() {
+            out.extend_from_slice(&a.to_le_bytes());
+        }
+        out.extend_from_slice(&(p.learned.len() as u32).to_le_bytes());
+        for (text, id) in &p.learned {
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
+        let hint = p.hint.as_bytes();
+        out.extend_from_slice(&(hint.len() as u32).to_le_bytes());
+        out.extend_from_slice(hint);
+    }
+    out.extend_from_slice(&(w.log.len() as u32).to_le_bytes());
+    for l in &w.log {
+        out.extend_from_slice(&l.tick.to_le_bytes());
+        out.extend_from_slice(&(l.a as u16).to_le_bytes());
+        out.extend_from_slice(&(l.b as u16).to_le_bytes());
+        out.extend_from_slice(&(l.text.len() as u32).to_le_bytes());
+        out.extend_from_slice(l.text.as_bytes());
+    }
+    let sum = fnv1a(&out);
+    out.extend_from_slice(&sum.to_le_bytes());
+    out
+}
+
+pub fn decode_world(bytes: &[u8]) -> Option<World> {
+    if bytes.len() < 32 + 8 || &bytes[0..8] != WORLD_MAGIC {
+        return None;
+    }
+    let body_end = bytes.len() - 8;
+    let want = u64::from_le_bytes(bytes[body_end..].try_into().ok()?);
+    if fnv1a(&bytes[..body_end]) != want {
+        return None;
+    }
+    let mut at = 8usize;
+    let read_u32 = |b: &[u8], at: &mut usize| -> Option<u32> {
+        let v = u32::from_le_bytes(b.get(*at..*at + 4)?.try_into().ok()?);
+        *at += 4;
+        Some(v)
+    };
+    let read_u64 = |b: &[u8], at: &mut usize| -> Option<u64> {
+        let v = u64::from_le_bytes(b.get(*at..*at + 8)?.try_into().ok()?);
+        *at += 8;
+        Some(v)
+    };
+    let read_f32 = |b: &[u8], at: &mut usize| -> Option<f32> {
+        let v = f32::from_le_bytes(b.get(*at..*at + 4)?.try_into().ok()?);
+        *at += 4;
+        Some(v)
+    };
+    let version = read_u32(bytes, &mut at)?;
+    if version != WORLD_VERSION {
+        return None;
+    }
+    let tick = read_u64(bytes, &mut at)?;
+    let clock = read_f32(bytes, &mut at)?;
+    let selected = read_u32(bytes, &mut at)? as usize;
+    let count = read_u32(bytes, &mut at)? as usize;
+    if count != PET_COUNT {
+        return None;
+    }
+    let mut world = World::new();
+    world.tick = tick;
+    world.clock = clock;
+    world.selected = selected.min(PET_COUNT - 1);
+    for i in 0..count {
+        let mut pos = [0.0f32; 3];
+        let mut vel = [0.0f32; 3];
+        for k in 0..3 {
+            pos[k] = read_f32(bytes, &mut at)?;
+        }
+        for k in 0..3 {
+            vel[k] = read_f32(bytes, &mut at)?;
+        }
+        let yaw = read_f32(bytes, &mut at)?;
+        let energy = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
+        let state_id = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+        at += 2;
+        let mut mood = [0.0f32; OUT];
+        for m in mood.iter_mut() {
+            *m = read_f32(bytes, &mut at)?.max(0.0);
+        }
+        let mut affinity = [0.0f32; PET_COUNT];
+        for a in affinity.iter_mut() {
+            *a = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
+        }
+        let n = read_u32(bytes, &mut at)? as usize;
+        if n > 64 {
+            return None;
+        }
+        let mut learned = Vec::with_capacity(n);
+        for _ in 0..n {
+            let id = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+            at += 2;
+            let len = read_u32(bytes, &mut at)? as usize;
+            if len > 512 {
+                return None;
+            }
+            let text = String::from_utf8(bytes.get(at..at + len)?.to_vec()).ok()?;
+            at += len;
+            learned.push((text, id));
+        }
+        let len = read_u32(bytes, &mut at)? as usize;
+        if len > 2048 {
+            return None;
+        }
+        let hint = String::from_utf8(bytes.get(at..at + len)?.to_vec()).ok()?;
+        at += len;
+
+        let p = &mut world.pets[i];
+        p.pos = pos;
+        p.vel = vel;
+        p.yaw = yaw;
+        p.energy = energy;
+        p.state_id = state_id;
+        p.mood = mood;
+        p.affinity = affinity;
+        p.learned = learned;
+        p.hint = hint;
+    }
+    let n = read_u32(bytes, &mut at)? as usize;
+    if n > 200 {
+        return None;
+    }
+    let mut log = Vec::with_capacity(n);
+    for _ in 0..n {
+        let t = read_u64(bytes, &mut at)?;
+        let a = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize;
+        at += 2;
+        let b = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize;
+        at += 2;
+        let len = read_u32(bytes, &mut at)? as usize;
+        if len > 512 {
+            return None;
+        }
+        let text = String::from_utf8(bytes.get(at..at + len)?.to_vec()).ok()?;
+        at += len;
+        log.push(LogEntry { tick: t, a, b, text });
+    }
+    world.log = log;
+    Some(world)
+}
+
+pub fn load_world(path: &Path) -> Option<World> {
+    let bytes = fs::read(path).ok()?;
+    decode_world(&bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,13 +374,14 @@ mod tests {
         let mut net = Net::seeded(11);
         net.b2[5] = 0.25;
         let mut mood = [0.0f32; OUT];
-        mood[40] = 1.0;
+        mood[45] = 1.0;
         Snapshot {
             net,
             mood,
             learn_steps: 7,
             corrections: 3,
             praise: 2,
+            fixed: vec![("블루베리 파이".to_string(), 97)],
         }
     }
 
@@ -199,7 +398,8 @@ mod tests {
         assert_eq!(b.learn_steps, 7);
         assert_eq!(b.corrections, 3);
         assert_eq!(b.praise, 2);
-        assert_eq!(bytes.len(), 8 + 16 + 36_596 * 4 + 400 + 12 + 8);
+        assert_eq!(b.fixed, vec![("블루베리 파이".to_string(), 97)]);
+        assert_eq!(bytes.len(), 8 + 16 + 64_248 * 4 + 480 + 12 + 4 + (2 + 4 + "블루베리 파이".len()) + 8);
     }
 
     #[test]
@@ -222,6 +422,36 @@ mod tests {
         let bytes = encode(&a);
         assert!(decode(&bytes[..100]).is_none());
         assert!(decode(&[]).is_none());
+    }
+
+    #[test]
+    fn world_round_trip_keeps_every_pet() {
+        let mut w = World::new();
+        w.pets[4].pos = [1.0, 0.05, -1.25];
+        w.pets[4].energy = 0.42;
+        w.pets[4].state_id = 99;
+        w.pets[4].learned.push(("배고파".to_string(), 60));
+        w.pets[4].affinity[2] = 0.77;
+        w.log.push(LogEntry { tick: 7, a: 1, b: 2, text: "루루와 코코가 인사했어요".into() });
+        let bytes = encode_world(&w);
+        let back = decode_world(&bytes).expect("decode world");
+        assert_eq!(back.pets.len(), 10);
+        assert_eq!(back.pets[4].pos, [1.0, 0.05, -1.25]);
+        assert_eq!(back.pets[4].state_id, 99);
+        assert_eq!(back.pets[4].learned[0].0, "배고파");
+        assert!((back.pets[4].affinity[2] - 0.77).abs() < 1e-6);
+        assert_eq!(back.log.len(), 1);
+        assert_eq!(back.log[0].text, "루루와 코코가 인사했어요");
+        assert_eq!(back.pets[0].name, "모모");
+    }
+
+    #[test]
+    fn world_checksum_rejects_damage() {
+        let w = World::new();
+        let mut bytes = encode_world(&w);
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0x20;
+        assert!(decode_world(&bytes).is_none());
     }
 
     #[test]

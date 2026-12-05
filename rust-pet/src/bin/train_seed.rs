@@ -11,7 +11,7 @@ use rust_pet::corpus::{seed_corpus, HELDOUT};
 use rust_pet::encoder::{encode, DIM};
 use rust_pet::net::{argmax, decode, Net, OUT};
 use rust_pet::rng::Rng;
-use rust_pet::states::{default_state, state};
+use rust_pet::states::{default_state, state, VARIANT_COUNT};
 use rust_pet::store::{self, Snapshot};
 use rust_pet::teacher;
 
@@ -19,7 +19,7 @@ fn accuracy(net: &Net, corpus: &[rust_pet::corpus::Sample]) -> f32 {
     let mut ok = 0;
     for s in corpus {
         let p = net.probs(&encode(&s.text));
-        if argmax(&p) == s.emotion * 10 + s.variant {
+        if argmax(&p) == s.emotion * VARIANT_COUNT + s.variant {
             ok += 1;
         }
     }
@@ -30,7 +30,7 @@ fn emotion_accuracy(net: &Net, held: &[(&str, usize)]) -> f32 {
     let mut ok = 0;
     for &(text, e) in held {
         let p = net.probs(&encode(text));
-        if decode(&p).0 / 10 == e {
+        if decode(&p).0 / VARIANT_COUNT == e {
             ok += 1;
         }
     }
@@ -93,9 +93,9 @@ fn main() {
     println!("최종: 학습 정확도 {:.1}% / 처음 보는 문장 감정 정확도 {:.1}%", acc * 100.0, held * 100.0);
     for &(text, want) in HELDOUT {
         let p = net.probs(&encode(text));
-        let got = decode(&p).0 / 10;
+        let got = decode(&p).0 / VARIANT_COUNT;
         if got != want {
-            println!("  X \"{}\" → {} (기대: {})", text, state(got).name, state(want * 10).emotion_name);
+            println!("  X \"{}\" → {} (기대: {})", text, state(got).name, state(want * VARIANT_COUNT).emotion_name);
         }
     }
     if acc < 0.92 {
@@ -106,8 +106,8 @@ fn main() {
     let mut mood = [0.0f32; OUT];
     let d = default_state();
     mood[d] = 0.6;
-    for v in 0..10 {
-        mood[40 + v] += 0.04;
+    for v in 0..VARIANT_COUNT {
+        mood[11 * VARIANT_COUNT + v] += 0.04;
     }
     let sum: f32 = mood.iter().sum();
     for m in mood.iter_mut() {
@@ -120,6 +120,7 @@ fn main() {
         learn_steps: 0,
         corrections: 0,
         praise: 0,
+        fixed: Vec::new(),
     };
     let bytes = store::encode(&snap);
     if let Some(parent) = out.parent() {

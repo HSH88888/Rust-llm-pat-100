@@ -1,107 +1,133 @@
-# 100개 상태 표
+# 120개 상태 표 — 30감정 × 4강도
 
-10감정 × 10행동 변주. `id = 감정 × 10 + 변주`. 아래 값은 `cargo run --release --bin pet -- --table`
-로 러스트 상태 표에서 그대로 뽑은 것이다. 눈·입 모양 이름은 `PetView.java` 의 그리기 함수와 1:1 대응한다.
+`id = 감정 × 4 + 강도`. 아래 값은 `cargo run --release --bin pet -- --table` 로 러스트 상태 표에서
+그대로 뽑은 것이다. 눈·입 모양 이름과 귀(perk/soft/twitch/droop/flat)·꼬리(up/curl/wag/swish/droop/tuck)
+이름은 `PetArt.java` 의 그리기 함수와 1:1 대응한다.
 
-| id | 상태 | 색 | 눈 | 입 | 볼 | 이펙트 | 바운스 | 떨림 | 호흡Hz | 파동 |
-|---:|---|---|---|---|---|---|---:|---:|---:|---:|
-| 0 | 기쁨·반짝임 | #FFC440 | happy_arc 1.05 | open_smile 0.55 | blush | sparkle ×4 | 0.45 | 0.02 | 1.60 | 0.55 |
-| 1 | 기쁨·점프 | #FFC440 | happy_arc 1.08 | open_smile 0.78 | blush | star ×3 | 0.90 | 0.02 | 1.60 | 0.30 |
-| 2 | 기쁨·고개갸웃 | #FFC440 | happy_arc 1.17 | open_smile 0.61 | blush | question ×1 | 0.45 | 0.02 | 1.60 | 0.30 |
-| 3 | 기쁨·하트 | #FFC440 | happy_arc 1.13 | open_smile 0.64 | blush | heart ×4 | 0.45 | 0.02 | 1.60 | 0.50 |
-| 4 | 기쁨·파동 | #FFC440 | happy_arc 1.15 | open_smile 0.67 | blush | note ×3 | 0.57 | 0.02 | 1.60 | 1.00 |
-| 5 | 기쁨·부르르 | #FFC440 | round 1.09 | open_smile 0.70 | blush | bolt ×2 | 0.45 | 0.82 | 1.60 | 0.30 |
-| 6 | 기쁨·웅크림 | #DDAD44 | happy_arc 0.87 | open_smile 0.43 | blush | drop ×2 | 0.16 | 0.02 | 1.15 | 0.30 |
-| 7 | 기쁨·느린눈 | #FFC440 | half 1.23 | open_smile 0.76 | blush | sparkle ×1 | 0.45 | 0.02 | 1.28 | 0.30 |
-| 8 | 기쁨·둥실 | #FFC440 | happy_arc 1.26 | open_smile 0.79 | blush | sparkle ×2 | 0.67 | 0.02 | 1.36 | 0.30 |
-| 9 | 기쁨·빙글 | #FFC440 | star 1.29 | open_smile 0.82 | blush | star ×2 | 0.45 | 0.02 | 1.60 | 0.60 |
-| 10 | 설렘·반짝임 | #FF78AA | sparkle 1.15 | small_o 0.35 | blush | sparkle ×4 | 0.35 | 0.03 | 1.90 | 0.70 |
-| 11 | 설렘·점프 | #FF78AA | sparkle 1.18 | small_o 0.58 | blush | star ×3 | 0.80 | 0.03 | 1.90 | 0.45 |
-| 12 | 설렘·고개갸웃 | #FF78AA | sparkle 1.28 | small_o 0.41 | blush | question ×1 | 0.35 | 0.03 | 1.90 | 0.45 |
-| 13 | 설렘·하트 | #FF78AA | sparkle 1.24 | small_o 0.44 | blush | heart ×4 | 0.35 | 0.03 | 1.90 | 0.65 |
-| 14 | 설렘·파동 | #FF78AA | sparkle 1.26 | small_o 0.47 | blush | note ×3 | 0.47 | 0.03 | 1.90 | 1.00 |
-| 15 | 설렘·부르르 | #FF78AA | sparkle 1.19 | small_o 0.50 | blush | bolt ×2 | 0.35 | 0.83 | 1.90 | 0.45 |
-| 16 | 설렘·웅크림 | #DD6F9B | sparkle 0.95 | small_o 0.34 | blush | drop ×2 | 0.12 | 0.03 | 1.37 | 0.45 |
-| 17 | 설렘·느린눈 | #FF78AA | half 1.35 | small_o 0.56 | blush | sparkle ×1 | 0.35 | 0.03 | 1.52 | 0.45 |
-| 18 | 설렘·둥실 | #FF78AA | sparkle 1.38 | small_o 0.59 | blush | sparkle ×2 | 0.57 | 0.03 | 1.62 | 0.45 |
-| 19 | 설렘·빙글 | #FF78AA | star 1.41 | small_o 0.62 | blush | star ×2 | 0.35 | 0.03 | 1.90 | 0.75 |
-| 20 | 장난·반짝임 | #6ED782 | wink 1.00 | tongue 0.50 | none | sparkle ×4 | 0.60 | 0.06 | 1.50 | 0.50 |
-| 21 | 장난·점프 | #6ED782 | wink 1.02 | tongue 0.73 | none | star ×3 | 1.00 | 0.06 | 1.50 | 0.25 |
-| 22 | 장난·고개갸웃 | #6ED782 | wink 1.11 | tongue 0.56 | none | question ×1 | 0.60 | 0.06 | 1.50 | 0.25 |
-| 23 | 장난·하트 | #6ED782 | wink 1.08 | tongue 0.59 | blush | heart ×4 | 0.60 | 0.06 | 1.50 | 0.45 |
-| 24 | 장난·파동 | #6ED782 | wink 1.10 | tongue 0.62 | none | note ×3 | 0.72 | 0.06 | 1.50 | 0.95 |
-| 25 | 장난·부르르 | #6ED782 | wink 1.03 | tongue 0.65 | none | bolt ×2 | 0.60 | 0.86 | 1.50 | 0.25 |
-| 26 | 장난·웅크림 | #66BC7A | wink 0.83 | tongue 0.40 | none | drop ×2 | 0.21 | 0.06 | 1.08 | 0.25 |
-| 27 | 장난·느린눈 | #6ED782 | half 1.17 | tongue 0.71 | none | sparkle ×1 | 0.60 | 0.06 | 1.20 | 0.25 |
-| 28 | 장난·둥실 | #6ED782 | wink 1.20 | tongue 0.74 | none | sparkle ×2 | 0.82 | 0.06 | 1.28 | 0.25 |
-| 29 | 장난·빙글 | #6ED782 | star 1.23 | tongue 0.77 | none | star ×2 | 0.60 | 0.06 | 1.50 | 0.55 |
-| 30 | 호기심·반짝임 | #56BAFF | round 1.25 | small_o 0.45 | none | sparkle ×4 | 0.18 | 0.00 | 1.00 | 0.45 |
-| 31 | 호기심·점프 | #56BAFF | round 1.28 | small_o 0.68 | none | star ×3 | 0.63 | 0.00 | 1.00 | 0.20 |
-| 32 | 호기심·고개갸웃 | #56BAFF | round 1.39 | small_o 0.51 | none | question ×1 | 0.18 | 0.00 | 1.00 | 0.20 |
-| 33 | 호기심·하트 | #56BAFF | round 1.34 | small_o 0.54 | blush | heart ×4 | 0.18 | 0.00 | 1.00 | 0.40 |
-| 34 | 호기심·파동 | #56BAFF | round 1.38 | small_o 0.57 | none | note ×3 | 0.30 | 0.00 | 1.00 | 0.90 |
-| 35 | 호기심·부르르 | #56BAFF | round 1.29 | small_o 0.60 | none | bolt ×2 | 0.18 | 0.80 | 1.00 | 0.20 |
-| 36 | 호기심·웅크림 | #53A5E1 | round 1.03 | small_o 0.38 | none | drop ×2 | 0.06 | 0.00 | 0.72 | 0.20 |
-| 37 | 호기심·느린눈 | #56BAFF | half 1.47 | small_o 0.66 | none | sparkle ×1 | 0.18 | 0.00 | 0.80 | 0.20 |
-| 38 | 호기심·둥실 | #56BAFF | round 1.50 | small_o 0.69 | none | sparkle ×2 | 0.40 | 0.00 | 0.85 | 0.20 |
-| 39 | 호기심·빙글 | #56BAFF | star 1.53 | small_o 0.72 | none | star ×2 | 0.18 | 0.00 | 1.00 | 0.50 |
-| 40 | 평온·반짝임 | #80C6AF | crescent 0.95 | smile 0.15 | none | sparkle ×4 | 0.06 | 0.00 | 0.45 | 0.50 |
-| 41 | 평온·점프 | #80C6AF | crescent 0.97 | smile 0.38 | none | star ×3 | 0.51 | 0.00 | 0.45 | 0.25 |
-| 42 | 평온·고개갸웃 | #80C6AF | crescent 1.06 | smile 0.21 | none | question ×1 | 0.06 | 0.00 | 0.45 | 0.25 |
-| 43 | 평온·하트 | #80C6AF | crescent 1.02 | smile 0.24 | blush | heart ×4 | 0.06 | 0.00 | 0.45 | 0.45 |
-| 44 | 평온·파동 | #80C6AF | crescent 1.04 | smile 0.27 | none | note ×3 | 0.18 | 0.00 | 0.45 | 0.95 |
-| 45 | 평온·부르르 | #80C6AF | round 0.98 | smile 0.30 | none | bolt ×2 | 0.06 | 0.80 | 0.45 | 0.25 |
-| 46 | 평온·웅크림 | #75AE9F | crescent 0.79 | smile 0.25 | none | drop ×2 | 0.02 | 0.00 | 0.32 | 0.25 |
-| 47 | 평온·느린눈 | #80C6AF | half 1.12 | smile 0.36 | none | sparkle ×1 | 0.06 | 0.00 | 0.36 | 0.25 |
-| 48 | 평온·둥실 | #80C6AF | crescent 1.14 | smile 0.39 | none | sparkle ×2 | 0.28 | 0.00 | 0.38 | 0.25 |
-| 49 | 평온·빙글 | #80C6AF | closed 1.16 | smile 0.42 | none | star ×2 | 0.06 | 0.00 | 0.45 | 0.55 |
-| 50 | 졸림·반짝임 | #9696D2 | half 0.85 | wavy 0.12 | shadow | sparkle ×4 | 0.04 | 0.00 | 0.28 | 0.40 |
-| 51 | 졸림·점프 | #9696D2 | half 0.87 | wavy 0.35 | shadow | star ×3 | 0.49 | 0.00 | 0.28 | 0.15 |
-| 52 | 졸림·고개갸웃 | #9696D2 | half 0.95 | wavy 0.18 | shadow | question ×1 | 0.04 | 0.00 | 0.28 | 0.15 |
-| 53 | 졸림·하트 | #9696D2 | half 0.91 | wavy 0.21 | blush | heart ×4 | 0.04 | 0.00 | 0.28 | 0.35 |
-| 54 | 졸림·파동 | #9696D2 | half 0.94 | wavy 0.24 | shadow | note ×3 | 0.16 | 0.00 | 0.28 | 0.85 |
-| 55 | 졸림·부르르 | #9696D2 | half 0.88 | wavy 0.27 | shadow | bolt ×2 | 0.04 | 0.80 | 0.28 | 0.15 |
-| 56 | 졸림·웅크림 | #8787BC | half 0.70 | wavy 0.23 | shadow | drop ×2 | 0.01 | 0.00 | 0.20 | 0.15 |
-| 57 | 졸림·느린눈 | #9696D2 | half 1.00 | wavy 0.33 | shadow | sparkle ×1 | 0.04 | 0.00 | 0.22 | 0.15 |
-| 58 | 졸림·둥실 | #9696D2 | half 1.02 | wavy 0.36 | shadow | zzz ×2 | 0.26 | 0.00 | 0.24 | 0.15 |
-| 59 | 졸림·빙글 | #9696D2 | closed 1.04 | wavy 0.39 | shadow | star ×2 | 0.04 | 0.00 | 0.28 | 0.45 |
-| 60 | 놀람·반짝임 | #FF983A | wide 1.45 | gasp 0.80 | sweat | sparkle ×4 | 0.55 | 0.25 | 2.00 | 0.75 |
-| 61 | 놀람·점프 | #FF983A | wide 1.49 | gasp 1.00 | sweat | star ×3 | 1.00 | 0.25 | 2.00 | 0.50 |
-| 62 | 놀람·고개갸웃 | #FF983A | wide 1.61 | gasp 0.86 | sweat | question ×1 | 0.55 | 0.25 | 2.00 | 0.50 |
-| 63 | 놀람·하트 | #FF983A | wide 1.56 | gasp 0.89 | blush | heart ×4 | 0.55 | 0.25 | 2.00 | 0.70 |
-| 64 | 놀람·파동 | #FF983A | wide 1.60 | gasp 0.92 | sweat | note ×3 | 0.67 | 0.25 | 2.00 | 1.00 |
-| 65 | 놀람·부르르 | #FF983A | wide 1.50 | gasp 0.95 | sweat | bolt ×2 | 0.55 | 1.00 | 2.00 | 0.50 |
-| 66 | 놀람·웅크림 | #DD893F | wide 1.20 | gasp 0.54 | sweat | drop ×2 | 0.19 | 0.25 | 1.44 | 0.50 |
-| 67 | 놀람·느린눈 | #FF983A | half 1.70 | gasp 1.00 | sweat | sparkle ×1 | 0.55 | 0.25 | 1.60 | 0.50 |
-| 68 | 놀람·둥실 | #FF983A | wide 1.74 | gasp 1.00 | sweat | sparkle ×2 | 0.77 | 0.25 | 1.70 | 0.50 |
-| 69 | 놀람·빙글 | #FF983A | star 1.78 | gasp 1.00 | sweat | star ×2 | 0.55 | 0.25 | 2.00 | 0.80 |
-| 70 | 삐짐·반짝임 | #E86874 | cross 1.00 | pout 0.30 | anger | sparkle ×4 | 0.12 | 0.15 | 1.35 | 0.45 |
-| 71 | 삐짐·점프 | #E86874 | cross 1.02 | pout 0.53 | anger | star ×3 | 0.57 | 0.15 | 1.35 | 0.20 |
-| 72 | 삐짐·고개갸웃 | #E86874 | cross 1.11 | pout 0.36 | anger | question ×1 | 0.12 | 0.15 | 1.35 | 0.20 |
-| 73 | 삐짐·하트 | #E86874 | cross 1.08 | pout 0.39 | blush | heart ×4 | 0.12 | 0.15 | 1.35 | 0.40 |
-| 74 | 삐짐·파동 | #E86874 | cross 1.10 | pout 0.42 | anger | note ×3 | 0.24 | 0.15 | 1.35 | 0.90 |
-| 75 | 삐짐·부르르 | #E86874 | cross 1.03 | pout 0.45 | anger | bolt ×2 | 0.12 | 0.95 | 1.35 | 0.20 |
-| 76 | 삐짐·웅크림 | #CA616F | cross 0.83 | pout 0.31 | anger | drop ×2 | 0.04 | 0.15 | 0.97 | 0.20 |
-| 77 | 삐짐·느린눈 | #E86874 | half 1.17 | pout 0.51 | anger | sparkle ×1 | 0.12 | 0.15 | 1.08 | 0.20 |
-| 78 | 삐짐·둥실 | #E86874 | cross 1.20 | pout 0.54 | anger | sparkle ×2 | 0.34 | 0.15 | 1.15 | 0.20 |
-| 79 | 삐짐·빙글 | #E86874 | spiral 1.23 | pout 0.57 | anger | star ×2 | 0.12 | 0.15 | 1.35 | 0.50 |
-| 80 | 위로·반짝임 | #FFB084 | closed 1.00 | smile 0.20 | blush | sparkle ×4 | 0.10 | 0.00 | 0.65 | 0.60 |
-| 81 | 위로·점프 | #FFB084 | closed 1.02 | smile 0.43 | blush | star ×3 | 0.55 | 0.00 | 0.65 | 0.35 |
-| 82 | 위로·고개갸웃 | #FFB084 | closed 1.11 | smile 0.26 | blush | question ×1 | 0.10 | 0.00 | 0.65 | 0.35 |
-| 83 | 위로·하트 | #FFB084 | closed 1.08 | smile 0.29 | blush | heart ×4 | 0.10 | 0.00 | 0.65 | 0.55 |
-| 84 | 위로·파동 | #FFB084 | closed 1.10 | smile 0.32 | blush | note ×3 | 0.22 | 0.00 | 0.65 | 1.00 |
-| 85 | 위로·부르르 | #FFB084 | closed 1.03 | smile 0.35 | blush | bolt ×2 | 0.10 | 0.80 | 0.65 | 0.35 |
-| 86 | 위로·웅크림 | #DD9C7C | closed 0.83 | smile 0.27 | blush | drop ×2 | 0.04 | 0.00 | 0.47 | 0.35 |
-| 87 | 위로·느린눈 | #FFB084 | half 1.17 | smile 0.41 | blush | sparkle ×1 | 0.10 | 0.00 | 0.52 | 0.35 |
-| 88 | 위로·둥실 | #FFB084 | closed 1.20 | smile 0.44 | blush | sparkle ×2 | 0.32 | 0.00 | 0.55 | 0.35 |
-| 89 | 위로·빙글 | #FFB084 | closed 1.23 | smile 0.47 | blush | star ×2 | 0.10 | 0.00 | 0.65 | 0.65 |
-| 90 | 경계·반짝임 | #6C80A4 | squint 0.95 | flat 0.08 | sweat | sparkle ×4 | 0.08 | 0.12 | 1.10 | 0.43 |
-| 91 | 경계·점프 | #6C80A4 | squint 0.97 | flat 0.31 | sweat | star ×3 | 0.53 | 0.12 | 1.10 | 0.18 |
-| 92 | 경계·고개갸웃 | #6C80A4 | squint 1.06 | small_o 0.14 | sweat | question ×1 | 0.08 | 0.12 | 1.10 | 0.18 |
-| 93 | 경계·하트 | #6C80A4 | squint 1.02 | flat 0.17 | blush | heart ×4 | 0.08 | 0.12 | 1.10 | 0.38 |
-| 94 | 경계·파동 | #6C80A4 | squint 1.04 | flat 0.20 | sweat | note ×3 | 0.20 | 0.12 | 1.10 | 0.88 |
-| 95 | 경계·부르르 | #6C80A4 | squint 0.98 | flat 0.23 | sweat | bolt ×2 | 0.08 | 0.92 | 1.10 | 0.18 |
-| 96 | 경계·웅크림 | #657596 | squint 0.79 | flat 0.22 | sweat | drop ×2 | 0.03 | 0.12 | 0.79 | 0.18 |
-| 97 | 경계·느린눈 | #6C80A4 | half 1.12 | flat 0.29 | sweat | sparkle ×1 | 0.08 | 0.12 | 0.88 | 0.18 |
-| 98 | 경계·둥실 | #6C80A4 | squint 1.14 | flat 0.32 | sweat | sparkle ×2 | 0.30 | 0.12 | 0.94 | 0.18 |
-| 99 | 경계·빙글 | #6C80A4 | spiral 1.16 | flat 0.35 | sweat | star ×2 | 0.08 | 0.12 | 1.10 | 0.48 |
+감정 30: 기쁨·설렘·사랑·감동·뿌듯함·고마움·응원·신남·장난·호기심·집중·평온·나른함·졸림·멍때림·
+배고픔·부끄러움·놀람·당황·어리둥절·안도·위로·미안함·시무룩·삐짐·억울함·질투·경계·투덜거림·지침
+
+강도 4: 살짝(옅고 조용함) · 조금(기본) · 많이(표정이 커지고 이펙트가 늘어남) · 아주(가장 짙고 활발함)
+
+| id | 상태 | 색 | 눈 | 입 | 볼 | 이펙트 | 귀 | 꼬리 | 바운스 | 떨림 | 호흡Hz | 파동 |
+|---:|---|---|---|---|---|---|---|---|---:|---:|---:|---:|
+| 0 | 기쁨·살짝 | #FFCF62 | happy_arc 0.97 | open_smile 0.38 | blush | note ×2 | perk 18° | wag 0.34 | 0.20 | 0.01 | 1.50 | 0.30 |
+| 1 | 기쁨·조금 | #FFC440 | happy_arc 1.08 | open_smile 0.50 | blush | note ×3 | perk 20° | wag 0.61 | 0.34 | 0.02 | 1.58 | 0.40 |
+| 2 | 기쁨·많이 | #FFC84A | happy_arc 1.20 | open_smile 0.61 | blush | note ×4 | perk 22° | wag 0.88 | 0.47 | 0.02 | 1.66 | 0.50 |
+| 3 | 기쁨·아주 | #FFCD54 | happy_arc 1.31 | open_smile 0.73 | blush | note ×5 | twitch 24° | wag 1.00 | 0.61 | 0.07 | 1.74 | 0.60 |
+| 4 | 설렘·살짝 | #FF91BA | sparkle 1.06 | small_o 0.24 | blush | heart ×2 | twitch 21° | swish 0.38 | 0.16 | 0.02 | 1.79 | 0.45 |
+| 5 | 설렘·조금 | #FF78AA | sparkle 1.18 | small_o 0.32 | blush | heart ×4 | twitch 23° | swish 0.69 | 0.26 | 0.03 | 1.88 | 0.55 |
+| 6 | 설렘·많이 | #FF81B0 | sparkle 1.31 | small_o 0.40 | blush | heart ×5 | twitch 26° | swish 0.99 | 0.37 | 0.04 | 1.98 | 0.65 |
+| 7 | 설렘·아주 | #FF8BB6 | sparkle 1.44 | small_o 0.48 | blush | heart ×7 | twitch 29° | swish 1.00 | 0.47 | 0.08 | 2.07 | 0.75 |
+| 8 | 사랑·살짝 | #FF7A9B | heart 1.09 | cat 0.14 | blush | heart ×3 | soft 16° | curl 0.25 | 0.13 | 0.01 | 1.64 | 0.45 |
+| 9 | 사랑·조금 | #FF5C84 | heart 1.22 | cat 0.19 | blush | heart ×5 | soft 18° | curl 0.45 | 0.21 | 0.02 | 1.73 | 0.55 |
+| 10 | 사랑·많이 | #FF668C | heart 1.35 | cat 0.25 | blush | heart ×7 | soft 20° | curl 0.64 | 0.29 | 0.02 | 1.82 | 0.65 |
+| 11 | 사랑·아주 | #FF7194 | heart 1.47 | cat 0.30 | blush | heart ×8 | soft 22° | curl 0.84 | 0.38 | 0.07 | 1.91 | 0.75 |
+| 12 | 감동·살짝 | #FFB0A7 | tear 1.01 | wavy 0.13 | tear | drop ×1 | droop 13° | curl 0.11 | 0.04 | 0.01 | 0.66 | 0.40 |
+| 13 | 감동·조금 | #FF9E94 | tear 1.13 | wavy 0.18 | tear | drop ×2 | droop 14° | curl 0.20 | 0.08 | 0.01 | 0.69 | 0.50 |
+| 14 | 감동·많이 | #FFA49A | tear 1.25 | wavy 0.23 | tear | drop ×3 | droop 16° | curl 0.29 | 0.10 | 0.01 | 0.73 | 0.60 |
+| 15 | 감동·아주 | #FFABA0 | tear 1.38 | wavy 0.28 | tear | drop ×3 | flat 14° | curl 0.38 | 0.14 | 0.05 | 0.76 | 0.70 |
+| 16 | 뿌듯함·살짝 | #F6D576 | crescent 0.94 | grin 0.28 | blush | sparkle ×2 | perk 24° | up 0.20 | 0.14 | 0.01 | 1.22 | 0.35 |
+| 17 | 뿌듯함·조금 | #F4CC58 | crescent 1.05 | grin 0.37 | blush | sparkle ×4 | perk 27° | up 0.36 | 0.23 | 0.01 | 1.29 | 0.45 |
+| 18 | 뿌듯함·많이 | #F5CF61 | crescent 1.16 | grin 0.46 | blush | sparkle ×5 | perk 30° | up 0.53 | 0.31 | 0.01 | 1.35 | 0.55 |
+| 19 | 뿌듯함·아주 | #F6D36B | crescent 1.27 | grin 0.54 | blush | sparkle ×7 | twitch 33° | up 0.69 | 0.41 | 0.05 | 1.42 | 0.65 |
+| 20 | 고마움·살짝 | #FFC08E | happy_arc 0.92 | smile 0.15 | blush | heart ×2 | soft 19° | wag 0.27 | 0.10 | 0.01 | 1.13 | 0.30 |
+| 21 | 고마움·조금 | #FFB276 | happy_arc 1.03 | smile 0.21 | blush | heart ×3 | soft 22° | wag 0.49 | 0.16 | 0.01 | 1.19 | 0.40 |
+| 22 | 고마움·많이 | #FFB77D | happy_arc 1.14 | smile 0.27 | blush | heart ×4 | soft 24° | wag 0.70 | 0.23 | 0.01 | 1.25 | 0.50 |
+| 23 | 고마움·아주 | #FFBC84 | happy_arc 1.25 | smile 0.33 | blush | heart ×5 | soft 26° | wag 0.92 | 0.30 | 0.05 | 1.31 | 0.60 |
+| 24 | 응원·살짝 | #FFA858 | star 1.10 | open_smile 0.42 | blush | sparkle ×2 | perk 26° | up 0.31 | 0.26 | 0.02 | 1.74 | 0.40 |
+| 25 | 응원·조금 | #FF9434 | star 1.24 | open_smile 0.54 | blush | sparkle ×4 | perk 29° | up 0.57 | 0.44 | 0.03 | 1.83 | 0.50 |
+| 26 | 응원·많이 | #FF9B3F | star 1.37 | open_smile 0.66 | blush | sparkle ×5 | perk 32° | up 0.82 | 0.61 | 0.04 | 1.92 | 0.60 |
+| 27 | 응원·아주 | #FFA34B | star 1.50 | open_smile 0.79 | blush | sparkle ×7 | twitch 35° | up 1.00 | 0.78 | 0.08 | 2.02 | 0.70 |
+| 28 | 신남·살짝 | #CAE469 | wide 1.24 | grin 0.45 | blush | note ×3 | twitch 27° | wag 0.45 | 0.36 | 0.04 | 1.97 | 0.55 |
+| 29 | 신남·조금 | #BEDE48 | wide 1.39 | grin 0.59 | blush | note ×5 | twitch 31° | wag 0.81 | 0.60 | 0.05 | 2.08 | 0.65 |
+| 30 | 신남·많이 | #C4E154 | wide 1.54 | grin 0.72 | blush | note ×7 | twitch 34° | wag 1.00 | 0.84 | 0.07 | 2.18 | 0.75 |
+| 31 | 신남·아주 | #CAE461 | wide 1.69 | grin 0.85 | blush | note ×8 | twitch 37° | wag 1.00 | 1.00 | 0.13 | 2.29 | 0.85 |
+| 32 | 장난·살짝 | #87DD96 | wink 0.92 | tongue 0.35 | none | note ×2 | twitch 22° | swish 0.40 | 0.27 | 0.04 | 1.46 | 0.25 |
+| 33 | 장난·조금 | #6CD680 | wink 1.03 | tongue 0.46 | none | note ×3 | twitch 25° | swish 0.73 | 0.45 | 0.05 | 1.53 | 0.35 |
+| 34 | 장난·많이 | #76DA86 | wink 1.14 | tongue 0.56 | none | note ×4 | twitch 28° | swish 1.00 | 0.63 | 0.07 | 1.61 | 0.45 |
+| 35 | 장난·아주 | #81DF8D | wink 1.25 | tongue 0.67 | none | note ×5 | twitch 31° | swish 1.00 | 0.81 | 0.13 | 1.69 | 0.55 |
+| 36 | 호기심·살짝 | #73C5FC | round 1.18 | small_o 0.31 | none | question ×1 | perk 24° | up 0.18 | 0.08 | 0.00 | 0.99 | 0.20 |
+| 37 | 호기심·조금 | #54B8FC | round 1.32 | small_o 0.41 | none | question ×1 | perk 27° | up 0.32 | 0.14 | 0.00 | 1.04 | 0.30 |
+| 38 | 호기심·많이 | #60BDFC | round 1.46 | small_o 0.51 | none | question ×1 | perk 30° | up 0.47 | 0.19 | 0.00 | 1.09 | 0.40 |
+| 39 | 호기심·아주 | #6DC3FC | round 1.60 | small_o 0.60 | none | question ×2 | twitch 33° | up 0.61 | 0.24 | 0.04 | 1.14 | 0.50 |
+| 40 | 집중·살짝 | #77A0E9 | squint 0.85 | flat 0.04 | none | sparkle ×1 | perk 11° | up 0.04 | 0.01 | 0.01 | 0.85 | 0.12 |
+| 41 | 집중·조금 | #588AE4 | squint 0.95 | flat 0.07 | none | sparkle ×1 | perk 13° | up 0.08 | 0.02 | 0.02 | 0.89 | 0.22 |
+| 42 | 집중·많이 | #6191E6 | squint 1.05 | flat 0.10 | none | sparkle ×1 | perk 14° | up 0.12 | 0.03 | 0.02 | 0.94 | 0.32 |
+| 43 | 집중·아주 | #6B98E9 | squint 1.15 | flat 0.13 | none | sparkle ×2 | twitch 15° | up 0.15 | 0.04 | 0.07 | 0.98 | 0.42 |
+| 44 | 평온·살짝 | #97D0BA | crescent 0.87 | cat 0.08 | none | none ×0 | soft 18° | curl 0.09 | 0.03 | 0.00 | 0.42 | 0.25 |
+| 45 | 평온·조금 | #80C6AC | crescent 0.98 | cat 0.12 | none | none ×0 | soft 20° | curl 0.16 | 0.04 | 0.00 | 0.45 | 0.35 |
+| 46 | 평온·많이 | #89CBB2 | crescent 1.08 | cat 0.16 | none | none ×0 | soft 22° | curl 0.23 | 0.06 | 0.00 | 0.47 | 0.45 |
+| 47 | 평온·아주 | #92D0B8 | crescent 1.19 | cat 0.21 | none | none ×0 | soft 24° | curl 0.31 | 0.08 | 0.04 | 0.49 | 0.55 |
+| 48 | 나른함·살짝 | #A6CFC6 | half 0.81 | wavy 0.07 | none | dots ×1 | droop 14° | droop 0.05 | 0.02 | 0.00 | 0.33 | 0.18 |
+| 49 | 나른함·조금 | #92C4BA | half 0.91 | wavy 0.11 | none | dots ×2 | droop 16° | droop 0.09 | 0.03 | 0.00 | 0.35 | 0.28 |
+| 50 | 나른함·많이 | #99C8BE | half 1.00 | wavy 0.14 | none | dots ×3 | droop 18° | droop 0.12 | 0.04 | 0.00 | 0.36 | 0.38 |
+| 51 | 나른함·아주 | #A0CCC2 | half 1.10 | wavy 0.18 | none | dots ×3 | flat 16° | droop 0.16 | 0.05 | 0.04 | 0.38 | 0.48 |
+| 52 | 졸림·살짝 | #A9A8DB | half 0.75 | yawn 0.21 | shadow | zzz ×1 | droop 11° | tuck 0.03 | 0.01 | 0.00 | 0.26 | 0.15 |
+| 53 | 졸림·조금 | #9696D2 | half 0.84 | yawn 0.28 | shadow | zzz ×2 | droop 13° | tuck 0.06 | 0.02 | 0.00 | 0.28 | 0.25 |
+| 54 | 졸림·많이 | #9D9DD6 | half 0.93 | yawn 0.35 | shadow | zzz ×3 | droop 14° | tuck 0.08 | 0.03 | 0.00 | 0.29 | 0.35 |
+| 55 | 졸림·아주 | #A5A4DB | half 1.02 | yawn 0.42 | shadow | zzz ×3 | flat 12° | tuck 0.11 | 0.04 | 0.04 | 0.31 | 0.45 |
+| 56 | 멍때림·살짝 | #BBC5D4 | dot 0.83 | flat 0.03 | none | dots ×2 | soft 10° | droop 0.02 | 0.01 | 0.00 | 0.47 | 0.10 |
+| 57 | 멍때림·조금 | #ACB8CA | dot 0.93 | flat 0.05 | none | dots ×3 | soft 11° | droop 0.03 | 0.01 | 0.00 | 0.50 | 0.20 |
+| 58 | 멍때림·많이 | #B2BDCE | dot 1.03 | flat 0.08 | none | dots ×4 | soft 12° | droop 0.04 | 0.02 | 0.00 | 0.52 | 0.30 |
+| 59 | 멍때림·아주 | #B8C3D3 | dot 1.12 | flat 0.11 | none | dots ×5 | soft 13° | droop 0.05 | 0.03 | 0.04 | 0.55 | 0.40 |
+| 60 | 배고픔·살짝 | #EBB781 | sparkle 1.09 | munch 0.29 | blush | food ×2 | perk 21° | swish 0.22 | 0.10 | 0.01 | 1.32 | 0.25 |
+| 61 | 배고픔·조금 | #E8A868 | sparkle 1.22 | munch 0.39 | blush | food ×3 | perk 23° | swish 0.41 | 0.16 | 0.02 | 1.39 | 0.35 |
+| 62 | 배고픔·많이 | #EAAD6E | sparkle 1.35 | munch 0.48 | blush | food ×4 | perk 26° | swish 0.59 | 0.23 | 0.02 | 1.46 | 0.45 |
+| 63 | 배고픔·아주 | #EDB375 | sparkle 1.47 | munch 0.57 | blush | food ×5 | twitch 29° | swish 0.85 | 0.30 | 0.07 | 1.53 | 0.55 |
+| 64 | 부끄러움·살짝 | #FFACC6 | closed 0.88 | wavy 0.10 | blush | sparkle ×1 | droop 16° | tuck 0.09 | 0.04 | 0.01 | 1.03 | 0.25 |
+| 65 | 부끄러움·조금 | #FF9ABA | closed 0.99 | wavy 0.14 | blush | sparkle ×2 | droop 18° | tuck 0.17 | 0.08 | 0.02 | 1.09 | 0.35 |
+| 66 | 부끄러움·많이 | #FFA0BE | closed 1.09 | wavy 0.19 | blush | sparkle ×3 | droop 20° | tuck 0.25 | 0.10 | 0.02 | 1.14 | 0.45 |
+| 67 | 부끄러움·아주 | #FFA6C2 | closed 1.20 | wavy 0.23 | blush | sparkle ×3 | flat 18° | tuck 0.32 | 0.14 | 0.07 | 1.20 | 0.55 |
+| 68 | 놀람·살짝 | #FFA95E | wide 1.33 | gasp 0.56 | sweat | exclaim ×1 | perk 30° | up 0.16 | 0.25 | 0.15 | 1.88 | 0.50 |
+| 69 | 놀람·조금 | #FF963A | wide 1.49 | gasp 0.72 | sweat | exclaim ×2 | perk 34° | up 0.28 | 0.41 | 0.23 | 1.98 | 0.60 |
+| 70 | 놀람·많이 | #FF9E46 | wide 1.65 | gasp 0.87 | sweat | exclaim ×3 | perk 38° | up 0.41 | 0.58 | 0.30 | 2.08 | 0.70 |
+| 71 | 놀람·아주 | #FFA652 | wide 1.81 | gasp 1.00 | sweat | exclaim ×3 | twitch 42° | up 0.54 | 0.74 | 0.41 | 2.18 | 0.80 |
+| 72 | 당황·살짝 | #FF9E95 | wide 1.20 | wavy 0.20 | sweat | exclaim ×1 | flat 8° | swish 0.27 | 0.09 | 0.21 | 1.60 | 0.40 |
+| 73 | 당황·조금 | #FF887E | wide 1.34 | wavy 0.26 | sweat | exclaim ×1 | flat 9° | swish 0.49 | 0.15 | 0.31 | 1.68 | 0.50 |
+| 74 | 당황·많이 | #FF8F85 | wide 1.48 | wavy 0.33 | sweat | exclaim ×1 | flat 10° | swish 0.70 | 0.21 | 0.42 | 1.77 | 0.60 |
+| 75 | 당황·아주 | #FF968C | wide 1.62 | wavy 0.40 | sweat | exclaim ×2 | flat 9° | swish 0.92 | 0.27 | 0.56 | 1.85 | 0.70 |
+| 76 | 어리둥절·살짝 | #C9BBEC | spiral 1.01 | small_o 0.24 | none | question ×1 | twitch 16° | swish 0.16 | 0.05 | 0.02 | 1.08 | 0.20 |
+| 77 | 어리둥절·조금 | #BEAEE8 | spiral 1.13 | small_o 0.32 | none | question ×2 | twitch 18° | swish 0.28 | 0.09 | 0.03 | 1.14 | 0.30 |
+| 78 | 어리둥절·많이 | #C2B2EA | spiral 1.25 | small_o 0.40 | none | question ×3 | twitch 20° | swish 0.41 | 0.13 | 0.04 | 1.20 | 0.40 |
+| 79 | 어리둥절·아주 | #C6B7EC | spiral 1.38 | small_o 0.48 | none | question ×3 | twitch 22° | swish 0.85 | 0.16 | 0.08 | 1.25 | 0.50 |
+| 80 | 안도·살짝 | #AEDDD0 | closed 0.92 | smile 0.17 | blush | sparkle ×1 | droop 14° | droop 0.05 | 0.04 | 0.00 | 0.52 | 0.30 |
+| 81 | 안도·조금 | #9ED6C6 | closed 1.03 | smile 0.24 | blush | sparkle ×2 | droop 16° | droop 0.09 | 0.06 | 0.00 | 0.54 | 0.40 |
+| 82 | 안도·많이 | #A3D9C9 | closed 1.14 | smile 0.30 | blush | sparkle ×3 | droop 18° | droop 0.12 | 0.08 | 0.00 | 0.57 | 0.50 |
+| 83 | 안도·아주 | #A9DCCD | closed 1.25 | smile 0.36 | blush | sparkle ×3 | flat 16° | droop 0.16 | 0.11 | 0.04 | 0.60 | 0.60 |
+| 84 | 위로·살짝 | #FFBE9A | closed 0.92 | smile 0.14 | blush | heart ×1 | droop 13° | curl 0.14 | 0.04 | 0.00 | 0.61 | 0.35 |
+| 85 | 위로·조금 | #FFB084 | closed 1.03 | smile 0.19 | blush | heart ×2 | droop 14° | curl 0.24 | 0.08 | 0.00 | 0.64 | 0.45 |
+| 86 | 위로·많이 | #FFB58C | closed 1.14 | smile 0.25 | blush | heart ×3 | droop 16° | curl 0.35 | 0.10 | 0.00 | 0.68 | 0.55 |
+| 87 | 위로·아주 | #FFBB94 | closed 1.25 | smile 0.30 | blush | heart ×3 | flat 14° | curl 0.46 | 0.14 | 0.04 | 0.71 | 0.65 |
+| 88 | 미안함·살짝 | #DDB7C0 | half 0.86 | wavy 0.11 | sweat | drop ×1 | droop 10° | tuck 0.06 | 0.02 | 0.01 | 0.80 | 0.20 |
+| 89 | 미안함·조금 | #D6A8B2 | half 0.97 | wavy 0.16 | sweat | drop ×1 | droop 11° | tuck 0.11 | 0.04 | 0.02 | 0.84 | 0.30 |
+| 90 | 미안함·많이 | #D9ADB7 | half 1.07 | wavy 0.21 | sweat | drop ×1 | droop 12° | tuck 0.16 | 0.05 | 0.02 | 0.88 | 0.40 |
+| 91 | 미안함·아주 | #DDB3BC | half 1.17 | wavy 0.25 | sweat | drop ×2 | flat 11° | tuck 0.21 | 0.07 | 0.07 | 0.93 | 0.50 |
+| 92 | 시무룩·살짝 | #A6B4CF | half 0.83 | frown 0.07 | shadow | cloud ×1 | droop 8° | droop 0.03 | 0.01 | 0.01 | 0.56 | 0.15 |
+| 93 | 시무룩·조금 | #94A4C4 | half 0.93 | frown 0.11 | shadow | cloud ×1 | droop 9° | droop 0.06 | 0.02 | 0.02 | 0.59 | 0.25 |
+| 94 | 시무룩·많이 | #9AAAC8 | half 1.03 | frown 0.14 | shadow | cloud ×1 | droop 10° | droop 0.08 | 0.03 | 0.02 | 0.62 | 0.35 |
+| 95 | 시무룩·아주 | #A1B0CD | half 1.12 | frown 0.18 | shadow | cloud ×2 | flat 9° | droop 0.11 | 0.04 | 0.07 | 0.65 | 0.45 |
+| 96 | 삐짐·살짝 | #ED848D | cross 0.92 | pout 0.21 | anger | anger ×1 | flat 10° | swish 0.38 | 0.05 | 0.11 | 1.27 | 0.20 |
+| 97 | 삐짐·조금 | #E86874 | cross 1.03 | pout 0.28 | anger | anger ×2 | flat 11° | swish 0.69 | 0.09 | 0.16 | 1.34 | 0.30 |
+| 98 | 삐짐·많이 | #EA727C | cross 1.14 | pout 0.35 | anger | anger ×3 | flat 12° | swish 0.99 | 0.13 | 0.22 | 1.40 | 0.40 |
+| 99 | 삐짐·아주 | #ED7C85 | cross 1.25 | pout 0.42 | anger | anger ×3 | flat 11° | swish 1.00 | 0.16 | 0.31 | 1.47 | 0.50 |
+| 100 | 억울함·살짝 | #D697C8 | tear 1.03 | wavy 0.17 | tear | drop ×2 | droop 6° | tuck 0.08 | 0.04 | 0.06 | 1.17 | 0.20 |
+| 101 | 억울함·조금 | #CC80BC | tear 1.15 | wavy 0.23 | tear | drop ×3 | droop 7° | tuck 0.14 | 0.06 | 0.09 | 1.24 | 0.30 |
+| 102 | 억울함·많이 | #D188C1 | tear 1.28 | wavy 0.29 | tear | drop ×4 | droop 8° | tuck 0.20 | 0.08 | 0.12 | 1.30 | 0.40 |
+| 103 | 억울함·아주 | #D690C7 | tear 1.40 | wavy 0.35 | tear | drop ×5 | flat 7° | tuck 0.27 | 0.11 | 0.19 | 1.36 | 0.50 |
+| 104 | 질투·살짝 | #8FC08E | squint 0.88 | pout 0.15 | anger | anger ×1 | flat 11° | swish 0.43 | 0.04 | 0.07 | 1.36 | 0.20 |
+| 105 | 질투·조금 | #76B276 | squint 0.99 | pout 0.21 | anger | anger ×1 | flat 13° | swish 0.77 | 0.08 | 0.11 | 1.44 | 0.30 |
+| 106 | 질투·많이 | #7EB87D | squint 1.09 | pout 0.27 | anger | anger ×1 | flat 14° | swish 1.00 | 0.10 | 0.14 | 1.51 | 0.40 |
+| 107 | 질투·아주 | #87BE84 | squint 1.20 | pout 0.33 | anger | anger ×2 | flat 12° | swish 1.00 | 0.14 | 0.22 | 1.58 | 0.50 |
+| 108 | 경계·살짝 | #8798B6 | squint 0.86 | flat 0.04 | sweat | cloud ×1 | perk 29° | up 0.09 | 0.04 | 0.07 | 1.03 | 0.18 |
+| 109 | 경계·조금 | #6C80A4 | squint 0.97 | flat 0.07 | sweat | cloud ×1 | perk 32° | up 0.16 | 0.06 | 0.11 | 1.09 | 0.28 |
+| 110 | 경계·많이 | #7589AB | squint 1.07 | flat 0.10 | sweat | cloud ×1 | perk 36° | up 0.23 | 0.08 | 0.14 | 1.14 | 0.38 |
+| 111 | 경계·아주 | #7F92B2 | squint 1.17 | flat 0.13 | sweat | cloud ×2 | twitch 40° | up 0.31 | 0.11 | 0.22 | 1.20 | 0.48 |
+| 112 | 투덜거림·살짝 | #C0AF9E | squint 0.83 | pout 0.13 | none | steam ×1 | flat 13° | swish 0.29 | 0.03 | 0.05 | 1.17 | 0.18 |
+| 113 | 투덜거림·조금 | #B29E8A | squint 0.93 | pout 0.18 | none | steam ×2 | flat 14° | swish 0.53 | 0.04 | 0.07 | 1.24 | 0.28 |
+| 114 | 투덜거림·많이 | #B7A490 | squint 1.03 | pout 0.23 | none | steam ×3 | flat 16° | swish 0.76 | 0.06 | 0.10 | 1.30 | 0.38 |
+| 115 | 투덜거림·아주 | #BCAA96 | squint 1.12 | pout 0.28 | none | steam ×3 | flat 14° | swish 0.99 | 0.08 | 0.16 | 1.36 | 0.48 |
+| 116 | 지침·살짝 | #A7A7B0 | half 0.77 | wavy 0.08 | sweat | steam ×1 | droop 5° | droop 0.02 | 0.01 | 0.03 | 0.38 | 0.12 |
+| 117 | 지침·조금 | #94949E | half 0.87 | wavy 0.12 | sweat | steam ×1 | droop 5° | droop 0.03 | 0.01 | 0.05 | 0.40 | 0.22 |
+| 118 | 지침·많이 | #9A9AA4 | half 0.96 | wavy 0.16 | sweat | steam ×1 | droop 6° | droop 0.04 | 0.02 | 0.06 | 0.42 | 0.32 |
+| 119 | 지침·아주 | #A1A1AB | half 1.05 | wavy 0.21 | sweat | steam ×2 | flat 5° | droop 0.05 | 0.03 | 0.12 | 0.44 | 0.42 |

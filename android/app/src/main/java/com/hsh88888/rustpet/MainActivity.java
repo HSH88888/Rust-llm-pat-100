@@ -4,10 +4,10 @@ import android.Manifest;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -16,11 +16,12 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.GridLayout;
 import android.widget.LinearLayout;
-import android.widget.Spinner;
+import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -28,33 +29,49 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-
 /**
- * 펫 화면 — 원형/사각형 디스플레이, 60fps 캔버스, 한국어 귀(음성+텍스트),
- * 즉각 가르치기(감정×변주 선택)까지.
+ * 펫 화면 — 3D 월드(10마리), 원형/사각형 디스플레이, 한국어 귀(음성+텍스트),
+ * 30감정×4강도 가르치기, 24시간 백그라운드 생활까지.
  */
 public class MainActivity extends android.app.Activity implements RecognitionListener {
     private static final int REQ_AUDIO = 401;
+    private static final int REQ_NOTIFY = 402;
     private static final int BG = 0xFFFFF8F0;
+    private static final long TICK_MS = 1200L;
 
     private long handle;
     private PetView petView;
     private TextView titleText;
     private TextView engineText;
-    private TextView reactionText;
-    private TextView detailText;
+    private TextView infoText;
+    private TextView logText;
     private TextView statusText;
     private EditText input;
     private Button micButton;
     private Button shapeButton;
+    private Button focusButton;
+    private Switch backgroundSwitch;
 
     private final List<PetState> states = new ArrayList<>();
+    private WorldSnapshot world;
     private String lastText = null;
     private SpeechRecognizer recognizer;
     private boolean listening = false;
     private long lastPartialAt = 0L;
-
     private int pad;
+
+    private static final String PREFS = "rust_pet_world";
+    private static final String KEY_LAST_TICK = "last_tick_wall";
+
+    private final Handler ticker = new Handler(Looper.getMainLooper());
+    private long lastTickAt = 0L;
+    private final Runnable tickTask = new Runnable() {
+        @Override
+        public void run() {
+            tickWorld();
+            ticker.postDelayed(this, TICK_MS);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -77,8 +94,11 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             return;
         }
         loadStates();
-        apply(Reaction.parse(NativePet.nativeInitial(handle)));
-        status("말을 걸어 보세요. 펫은 말하지 않고 표정으로 답해요.");
+        world = WorldSnapshot.parse(NativePet.nativeWorld(handle));
+        petView.setWorld(world, false);
+        updateInfo();
+        status("펫을 콕 눌러 골라 보세요. 말을 걸면 10마리가 각자 성격대로 반응해요.");
+        backgroundSwitch.setChecked(PetWorldService.isEnabled(this));
     }
 
     // ------------------------------------------------------------ 화면 구성
@@ -108,7 +128,6 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             return insets;
         });
 
-        // 헤더
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -116,89 +135,102 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titleText = new TextView(this);
-        titleText.setText("🐾 러스트 펫 100");
-        titleText.setTextSize(21f);
+        titleText.setText("🐾 러스트 펫 120");
+        titleText.setTextSize(20f);
         titleText.setTextColor(0xFF2E2634);
         titleText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         engineText = new TextView(this);
-        engineText.setTextSize(11f);
+        engineText.setTextSize(10.5f);
         engineText.setTextColor(0xFF8C8496);
+        engineText.setText("30감정 × 4강도 · 10마리");
         titles.addView(titleText);
         titles.addView(engineText);
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        focusButton = new Button(this);
+        focusButton.setText("집중");
+        focusButton.setAllCaps(false);
+        focusButton.setTextSize(11f);
+        focusButton.setOnClickListener(v -> toggleFocus());
+        header.addView(focusButton);
+
         shapeButton = new Button(this);
         shapeButton.setText("사각형");
         shapeButton.setAllCaps(false);
-        shapeButton.setTextSize(12f);
+        shapeButton.setTextSize(11f);
         shapeButton.setOnClickListener(v -> toggleShape());
         header.addView(shapeButton);
         root.addView(header);
 
-        // 디스플레이
         petView = new PetView(this);
+        petView.setOnPetTap(index -> {
+            if (handle != 0) {
+                world = WorldSnapshot.parse(NativePet.nativeWorldSelect(handle, index));
+                petView.setWorld(world, true);
+            }
+            updateInfo();
+        });
         LinearLayout.LayoutParams petLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        petLp.topMargin = dp(8);
+        petLp.topMargin = dp(6);
         root.addView(petView, petLp);
 
-        reactionText = new TextView(this);
-        reactionText.setTextSize(18f);
-        reactionText.setTextColor(0xFF2E2634);
-        reactionText.setGravity(Gravity.CENTER);
-        reactionText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        reactionText.setText("…");
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+        infoText = new TextView(this);
+        infoText.setTextSize(15f);
+        infoText.setTextColor(0xFF2E2634);
+        infoText.setGravity(Gravity.CENTER);
+        infoText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        infoText.setText("…");
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(10);
-        root.addView(reactionText, rlp);
+        ilp.topMargin = dp(8);
+        root.addView(infoText, ilp);
 
-        detailText = new TextView(this);
-        detailText.setTextSize(11f);
-        detailText.setTextColor(0xFF8C8496);
-        detailText.setGravity(Gravity.CENTER);
-        root.addView(detailText);
+        logText = new TextView(this);
+        logText.setTextSize(11f);
+        logText.setTextColor(0xFF8C8496);
+        logText.setGravity(Gravity.CENTER);
+        logText.setText(" ");
+        root.addView(logText);
 
-        // 가르치기 / 칭찬 / 초기화
         LinearLayout teachRow = new LinearLayout(this);
         teachRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        trlp.topMargin = dp(8);
+        trlp.topMargin = dp(6);
         root.addView(teachRow, trlp);
 
         Button teachButton = new Button(this);
         teachButton.setText("다른 반응 가르치기");
         teachButton.setAllCaps(false);
-        teachButton.setTextSize(12f);
+        teachButton.setTextSize(11.5f);
         teachButton.setOnClickListener(v -> showTeachDialog());
-        teachRow.addView(teachButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
+        teachRow.addView(teachButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f));
 
         Button praiseButton = new Button(this);
         praiseButton.setText("칭찬");
         praiseButton.setAllCaps(false);
-        praiseButton.setTextSize(12f);
+        praiseButton.setTextSize(11.5f);
         praiseButton.setOnClickListener(v -> praise());
         teachRow.addView(praiseButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f));
 
         Button resetButton = new Button(this);
         resetButton.setText("초기화");
         resetButton.setAllCaps(false);
-        resetButton.setTextSize(12f);
+        resetButton.setTextSize(11.5f);
         resetButton.setOnClickListener(v -> confirmReset());
         teachRow.addView(resetButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f));
 
-        // 입력
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams irlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        irlp.topMargin = dp(6);
+        irlp.topMargin = dp(4);
         root.addView(inputRow, irlp);
 
         input = new EditText(this);
-        input.setHint("펫에게 말해 보세요");
+        input.setHint("10마리에게 말해 보세요");
         input.setTextSize(15f);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -207,30 +239,39 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         Button send = new Button(this);
         send.setText("보내기");
         send.setAllCaps(false);
-        send.setTextSize(13f);
+        send.setTextSize(12f);
         send.setOnClickListener(v -> sendText());
         inputRow.addView(send);
 
-        // 귀
         micButton = new Button(this);
         micButton.setText("🎤  말하기");
         micButton.setAllCaps(false);
-        micButton.setTextSize(19f);
+        micButton.setTextSize(17f);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
-        mlp.topMargin = dp(6);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
+        mlp.topMargin = dp(4);
         root.addView(micButton, mlp);
         micButton.setOnClickListener(v -> startListening());
 
-        statusText = new TextView(this);
-        statusText.setTextSize(11f);
-        statusText.setTextColor(0xFF8C8496);
-        statusText.setGravity(Gravity.CENTER);
-        statusText.setText(" ");
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+        LinearLayout bgRow = new LinearLayout(this);
+        bgRow.setOrientation(LinearLayout.HORIZONTAL);
+        bgRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(4);
-        root.addView(statusText, slp);
+        brlp.topMargin = dp(2);
+        root.addView(bgRow, brlp);
+
+        backgroundSwitch = new Switch(this);
+        backgroundSwitch.setText("24시간 백그라운드");
+        backgroundSwitch.setTextSize(12f);
+        backgroundSwitch.setOnCheckedChangeListener((b, checked) -> setBackground(checked));
+        bgRow.addView(backgroundSwitch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        statusText = new TextView(this);
+        statusText.setTextSize(10.5f);
+        statusText.setTextColor(0xFF8C8496);
+        statusText.setText(" ");
+        bgRow.addView(statusText);
 
         return root;
     }
@@ -238,18 +279,15 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private void loadStates() {
         states.clear();
         try {
-            String json = NativePet.nativeStates();
-            for (Object o : PetState.parseList(json)) {
-                PetState s = PetState.parse(o);
-                states.add(s);
+            for (Object o : PetState.parseList(NativePet.nativeStates())) {
+                states.add(PetState.parse(o));
             }
-            String ver = NativePet.nativeVersion();
-            Object v = MiniJson.parse(ver);
+            Object v = MiniJson.parse(NativePet.nativeVersion());
             int count = MiniJson.i(MiniJson.asObject(v).get("states"), states.size());
             int params = MiniJson.i(MiniJson.asObject(v).get("params"), 0);
-            String version = MiniJson.str(MiniJson.asObject(v).get("version"), "1.0.0");
+            String version = MiniJson.str(MiniJson.asObject(v).get("version"), "1.0.1");
             engineText.setText(String.format(Locale.KOREA,
-                    "100상태 엔진 v%s · %d개 상태 · 파라미터 %,d", version, count, params));
+                    "30감정 × 4강도 · %d상태 · 10마리 · v%s", count, version, params));
         } catch (RuntimeException e) {
             engineText.setText("상태 목록을 읽지 못했어요");
         }
@@ -261,7 +299,51 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         shapeButton.setText(next ? "사각형" : "원형");
     }
 
-    // ------------------------------------------------------------ 반응
+    private void toggleFocus() {
+        boolean next = !petView.isFocus();
+        petView.setFocus(next);
+        focusButton.setText(next ? "월드" : "집중");
+        updateInfo();
+    }
+
+    // ------------------------------------------------------------ 월드
+
+    private void tickWorld() {
+        if (handle == 0) return;
+        long now = System.currentTimeMillis();
+        float dt = lastTickAt == 0 ? TICK_MS / 1000f : Math.min(30f, (now - lastTickAt) / 1000f);
+        lastTickAt = now;
+        try {
+            world = WorldSnapshot.parse(NativePet.nativeWorldTick(handle, dt));
+            rememberTick(now);
+            petView.setWorld(world, true);
+            if (!lastSay.isEmpty()) {
+                logText.setText(lastSay);
+            } else if (world != null && !world.lastLog().isEmpty()) {
+                logText.setText(world.lastLog());
+            }
+        } catch (RuntimeException e) {
+            status("생활 틱 오류: " + e.getMessage());
+        }
+    }
+
+    private String lastSay = "";
+
+    private void rememberTick(long wallMillis) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong(KEY_LAST_TICK, wallMillis).apply();
+    }
+
+    private void updateInfo() {
+        WorldPet p = petView.pet(petView.selected());
+        if (p != null) {
+            infoText.setText(p.name + " · " + p.personality + " · " + p.state.name);
+            String line = p.hint == null || p.hint.isEmpty() ? "" : p.hint;
+            if (world != null && !world.summary.isEmpty()) {
+                line = line.isEmpty() ? world.summary : line + "   |   " + world.summary;
+            }
+            logText.setText(line);
+        }
+    }
 
     private void sendText() {
         String text = input.getText().toString().trim();
@@ -278,27 +360,52 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         if (trimmed.isEmpty()) return;
         lastText = trimmed;
         try {
-            String json = NativePet.nativeReact(handle, trimmed);
-            Reaction r = Reaction.parse(json);
-            if (!r.ok) {
-                status("반응을 읽지 못했어요: " + r.error);
+            world = WorldSnapshot.parse(NativePet.nativeWorldSay(handle, trimmed));
+            if (world != null && !world.ok) {
+                status("반응을 읽지 못했어요: " + world.error);
                 return;
             }
-            apply(r);
+            petView.setWorld(world, true);
+            WorldPet p = petView.pet(petView.selected());
+            if (p != null) {
+                lastSay = "“" + trimmed + "” → " + p.name + "는 " + p.state.name;
+                infoText.setText(p.name + " · " + p.personality + " · " + p.state.name);
+                logText.setText(lastSay);
+            }
+            status("10마리가 각자 성격대로 반응했어요.");
         } catch (RuntimeException e) {
             status("반응 중 오류: " + e.getMessage());
         }
     }
 
-    private void apply(Reaction r) {
-        if (r == null || !r.ok) return;
-        petView.setState(r.state, true);
-        reactionText.setText("지금 반응   " + r.headline());
-        String detail = String.format(Locale.KOREA,
-                "학습 %d회 (교정 %d · 칭찬 %d) · 기분 %s · 추론 %.2fms · %s",
-                r.learnSteps, r.corrections, r.praise, r.moodName, r.inferMs(),
-                r.learned ? "내가 가르친 뇌" : "시드 뇌");
-        detailText.setText(detail);
+    private void praise() {
+        if (lastText == null || handle == 0) {
+            status("먼저 펫에게 말을 걸어 주세요.");
+            return;
+        }
+        try {
+            NativePet.nativePraise(handle, lastText);
+            react(lastText);
+            status("칭찬했어요. 반응이 조금 더 강해졌어요.");
+        } catch (RuntimeException e) {
+            status("칭찬 중 오류: " + e.getMessage());
+        }
+    }
+
+    private void confirmReset() {
+        new AlertDialog.Builder(this)
+                .setTitle("초기화")
+                .setMessage("가르친 내용과 10마리의 생활 기록을 모두 지우고 처음으로 돌아갈까요?")
+                .setPositiveButton("초기화", (d, which) -> {
+                    if (handle == 0) return;
+                    world = WorldSnapshot.parse(NativePet.nativeWorldReset(handle));
+                    petView.setWorld(world, false);
+                    lastSay = "";
+                    updateInfo();
+                    status("처음 상태로 돌아갔어요.");
+                })
+                .setNegativeButton("취소", null)
+                .show();
     }
 
     private void status(String text) {
@@ -313,151 +420,205 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             return;
         }
         if (lastText == null) {
-            status("먼저 펫에게 말을 걸어 주세요.");
             Toast.makeText(this, "먼저 펫에게 말을 걸어 주세요.", Toast.LENGTH_SHORT).show();
             return;
         }
+        final int[] picked = {11 * 4 + 1}; // 평온·조금
+        final boolean[] all = {false};
 
+        ScrollView scroll = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(12), dp(20), dp(4));
+        box.setPadding(dp(16), dp(8), dp(16), dp(6));
 
         TextView guide = new TextView(this);
-        guide.setText("이 말에 어울리는 감정과 행동을 골라 주세요.\n\"" + lastText + "\"");
-        guide.setTextSize(13f);
+        guide.setText("이 말에 어울리는 감정과 강도를 골라 주세요.\n\"" + lastText + "\"");
+        guide.setTextSize(12.5f);
         guide.setTextColor(0xFF5A5266);
         box.addView(guide);
 
+        LinearLayout targetRow = new LinearLayout(this);
+        targetRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trp.topMargin = dp(8);
+        box.addView(targetRow, trp);
+
+        WorldPet sel = petView.pet(petView.selected());
+        String selName = sel == null ? "선택한 펫" : sel.name;
+        Button toOne = new Button(this);
+        toOne.setText(selName + "에게");
+        toOne.setAllCaps(false);
+        toOne.setTextSize(11.5f);
+        Button toAll = new Button(this);
+        toAll.setText("모두에게");
+        toAll.setAllCaps(false);
+        toAll.setTextSize(11.5f);
+        targetRow.addView(toOne, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        targetRow.addView(toAll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView preview = new TextView(this);
+        preview.setTextSize(13f);
+        preview.setTextColor(0xFF2E2634);
+        preview.setGravity(Gravity.CENTER);
+        preview.setPadding(0, dp(6), 0, dp(2));
+        box.addView(preview);
+
+        PetView mini = new PetView(this);
+        LinearLayout.LayoutParams miniLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(132));
+        box.addView(mini, miniLp);
+
         TextView emotionLabel = new TextView(this);
-        emotionLabel.setText("감정");
-        emotionLabel.setTextSize(12f);
+        emotionLabel.setText("감정 (30)");
+        emotionLabel.setTextSize(11.5f);
         emotionLabel.setTextColor(0xFF8C8496);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        llp.topMargin = dp(10);
+        llp.topMargin = dp(6);
         box.addView(emotionLabel, llp);
 
-        Spinner emotionSpinner = new Spinner(this);
-        List<String> emotions = new ArrayList<>();
-        for (int e = 0; e < 10 && e * 10 < states.size(); e++) {
-            emotions.add(states.get(e * 10).emotion);
-        }
-        ArrayAdapter<String> ea = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, emotions);
-        emotionSpinner.setAdapter(ea);
-        box.addView(emotionSpinner);
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(3);
+        box.addView(grid);
 
-        TextView variantLabel = new TextView(this);
-        variantLabel.setText("행동 변주");
-        variantLabel.setTextSize(12f);
-        variantLabel.setTextColor(0xFF8C8496);
-        box.addView(variantLabel, llp);
+        List<Button> chips = new ArrayList<>();
+        List<Button> intensities = new ArrayList<>();
 
-        Spinner variantSpinner = new Spinner(this);
-        List<String> variants = new ArrayList<>();
-        for (int v = 0; v < 10 && v < states.size(); v++) {
-            variants.add(states.get(v).variant);
-        }
-        ArrayAdapter<String> va = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, variants);
-        variantSpinner.setAdapter(va);
-        box.addView(variantSpinner);
-
-        TextView preview = new TextView(this);
-        preview.setTextSize(15f);
-        preview.setTextColor(0xFF2E2634);
-        preview.setGravity(Gravity.CENTER);
-        preview.setPadding(0, dp(12), 0, dp(4));
-        box.addView(preview);
-
-        Runnable updatePreview = () -> {
-            int id = Math.max(0, emotionSpinner.getSelectedItemPosition()) * 10
-                    + Math.max(0, variantSpinner.getSelectedItemPosition());
-            if (id < states.size()) {
-                PetState s = states.get(id);
-                preview.setText(s.name + "  (id " + s.id + ")");
-                petView.setState(s, true);
+        Runnable refresh = () -> {
+            int id = Math.max(0, Math.min(states.size() - 1, picked[0]));
+            PetState s = states.get(id);
+            preview.setText(s.name + "  (id " + s.id + ")");
+            mini.setSingleState(s);
+            for (int i = 0; i < chips.size(); i++) {
+                Button b = chips.get(i);
+                boolean on = i == picked[0] / 4;
+                b.setBackgroundColor(on ? 0xFFFFE3A6 : 0x00000000);
+                b.setTextColor(on ? 0xFF6B4B00 : 0xFF3A3040);
+            }
+            for (int i = 0; i < intensities.size(); i++) {
+                Button b = intensities.get(i);
+                boolean on = i == picked[0] % 4;
+                b.setBackgroundColor(on ? 0xFFFFD9E2 : 0x00000000);
+                b.setTextColor(on ? 0xFF7A2E44 : 0xFF3A3040);
             }
         };
-        emotionSpinner.setOnItemSelectedListener(new SimpleItemListener(updatePreview));
-        variantSpinner.setOnItemSelectedListener(new SimpleItemListener(updatePreview));
-        updatePreview.run();
 
-        new AlertDialog.Builder(this)
+        for (int e = 0; e < 30 && e * 4 < states.size(); e++) {
+            final int emotion = e;
+            Button b = new Button(this);
+            b.setText(states.get(e * 4).emotion);
+            b.setAllCaps(false);
+            b.setTextSize(11f);
+            b.setPadding(0, 0, 0, 0);
+            b.setMinHeight(dp(40));
+            b.setMinWidth(0);
+            GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
+            gp.width = 0;
+            gp.columnSpec = GridLayout.spec(e % 3, 1, 1f);
+            gp.setMargins(dp(2), dp(1), dp(2), dp(1));
+            grid.addView(b, gp);
+            b.setOnClickListener(v -> {
+                picked[0] = emotion * 4 + (picked[0] % 4);
+                refresh.run();
+            });
+            chips.add(b);
+        }
+
+        TextView intensityLabel = new TextView(this);
+        intensityLabel.setText("강도");
+        intensityLabel.setTextSize(11.5f);
+        intensityLabel.setTextColor(0xFF8C8496);
+        LinearLayout.LayoutParams ilp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp2.topMargin = dp(6);
+        box.addView(intensityLabel, ilp2);
+
+        LinearLayout intensityRow = new LinearLayout(this);
+        intensityRow.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(intensityRow);
+        for (int v = 0; v < 4 && v < states.size(); v++) {
+            final int level = v;
+            Button b = new Button(this);
+            b.setText(states.get(v).variant);
+            b.setAllCaps(false);
+            b.setTextSize(12f);
+            intensityRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            b.setOnClickListener(vw -> {
+                picked[0] = (picked[0] / 4) * 4 + level;
+                refresh.run();
+            });
+            intensities.add(b);
+        }
+
+        scroll.addView(box);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("다른 반응 가르치기")
-                .setView(box)
-                .setPositiveButton("가르치기", (d, which) -> {
-                    int id = Math.max(0, emotionSpinner.getSelectedItemPosition()) * 10
-                            + Math.max(0, variantSpinner.getSelectedItemPosition());
-                    teach(id);
-                })
-                .setNegativeButton("취소", (d, which) -> react(lastText))
-                .setOnCancelListener(d -> react(lastText))
-                .show();
-    }
-
-    private static final class SimpleItemListener implements android.widget.AdapterView.OnItemSelectedListener {
-        private final Runnable onChange;
-
-        SimpleItemListener(Runnable onChange) {
-            this.onChange = onChange;
-        }
-
-        @Override
-        public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-            onChange.run();
-        }
-
-        @Override
-        public void onNothingSelected(android.widget.AdapterView<?> parent) {
-        }
-    }
-
-    private void teach(int stateId) {
-        if (lastText == null || handle == 0) return;
-        try {
-            String json = NativePet.nativeLearn(handle, lastText, stateId);
-            Reaction r = Reaction.parse(json);
-            if (!r.ok) {
-                status("가르치지 못했어요: " + r.error);
-                return;
-            }
-            apply(r);
-            status("가르쳤어요: \"" + lastText + "\" → " + r.state.name);
-        } catch (RuntimeException e) {
-            status("가르치는 중 오류: " + e.getMessage());
-        }
-    }
-
-    private void praise() {
-        if (lastText == null || handle == 0) {
-            status("먼저 펫에게 말을 걸어 주세요.");
-            Toast.makeText(this, "먼저 펫에게 말을 걸어 주세요.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            Reaction r = Reaction.parse(NativePet.nativePraise(handle, lastText));
-            if (r.ok) {
-                apply(r);
-                status("칭찬했어요. 이 반응이 조금 더 강해졌어요.");
-            }
-        } catch (RuntimeException e) {
-            status("칭찬 중 오류: " + e.getMessage());
-        }
-    }
-
-    private void confirmReset() {
-        new AlertDialog.Builder(this)
-                .setTitle("초기화")
-                .setMessage("가르친 내용을 모두 지우고 처음의 시드 뇌로 돌아갈까요?")
-                .setPositiveButton("초기화", (d, which) -> {
-                    if (handle == 0) return;
-                    Reaction r = Reaction.parse(NativePet.nativeReset(handle));
-                    apply(r);
-                    status("처음 상태로 돌아갔어요.");
-                })
+                .setView(scroll)
+                .setPositiveButton("가르치기", null)
                 .setNegativeButton("취소", null)
-                .show();
+                .create();
+        dialog.setOnShowListener(d -> {
+            toOne.setBackgroundColor(0xFFFFE3A6);
+            toOne.setOnClickListener(v -> {
+                all[0] = false;
+                toOne.setBackgroundColor(0xFFFFE3A6);
+                toAll.setBackgroundColor(0x00000000);
+            });
+            toAll.setOnClickListener(v -> {
+                all[0] = true;
+                toAll.setBackgroundColor(0xFFFFE3A6);
+                toOne.setBackgroundColor(0x00000000);
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                int id = Math.max(0, Math.min(states.size() - 1, picked[0]));
+                int target = all[0] ? -1 : petView.selected();
+                world = WorldSnapshot.parse(NativePet.nativeWorldTeach(handle, lastText, target, id));
+                petView.setWorld(world, true);
+                WorldPet p = petView.pet(all[0] ? 0 : target);
+                lastSay = "가르쳤어요: \"" + lastText + "\" → " + states.get(id).name
+                        + (all[0] ? " (모두에게)" : " (" + (p == null ? "" : p.name) + "에게)");
+                logText.setText(lastSay);
+                status(lastSay);
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+        refresh.run();
+        mini.setSingleState(states.get(picked[0]));
+    }
+
+    // ------------------------------------------------------------ 24시간 백그라운드
+
+    private void setBackground(boolean on) {
+        if (on) {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+            }
+            PetWorldService.setEnabled(this, true);
+            startWorldService(PetWorldService.ACTION_START);
+            status("24시간 생활을 켰어요. 알림에서도 볼 수 있어요.");
+        } else {
+            PetWorldService.setEnabled(this, false);
+            stopService(new Intent(this, PetWorldService.class));
+            status("24시간 생활을 껐어요.");
+        }
+    }
+
+    private void startWorldService(String action) {
+        Intent i = new Intent(this, PetWorldService.class);
+        i.setAction(action);
+        try {
+            if (action.equals(PetWorldService.ACTION_START)) {
+                startForegroundService(i);
+            } else {
+                startService(i);
+            }
+        } catch (RuntimeException e) {
+            status("백그라운드 시작 실패: " + e.getMessage());
+        }
     }
 
     // ------------------------------------------------------------ 음성 귀
@@ -522,7 +683,11 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 startListening();
             } else {
-                status("마이크 권한이 없어 음성으로는 들을 수 없어요. 텍스트로 말해 주세요.");
+                status("마이크 권한이 없어 음성으로는 들을 수 없어요.");
+            }
+        } else if (requestCode == REQ_NOTIFY) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                status("알림 권한을 받았어요.");
             }
         }
     }
@@ -567,19 +732,17 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         input.setText(text);
         input.setSelection(input.getText().length());
         react(text);
-        status("\"" + text + "\"");
     }
 
     @Override
     public void onPartialResults(Bundle partialResults) {
         String text = best(partialResults);
         if (text == null || text.trim().isEmpty()) return;
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastPartialAt < 320) return;
+        long now = System.currentTimeMillis();
+        if (now - lastPartialAt < 380) return;
         lastPartialAt = now;
         input.setText(text);
         input.setSelection(input.getText().length());
-        react(text);
     }
 
     @Override
@@ -614,13 +777,40 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     // ------------------------------------------------------------ 생명주기
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // 앱이 보이는 동안은 앱이 직접 생활을 굴린다(서비스 틱은 잠시 멈춤).
+        if (PetWorldService.isEnabled(this)) startWorldService(PetWorldService.ACTION_PAUSE);
+        if (handle != 0) {
+            long last = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_LAST_TICK, 0L);
+            long gap = last == 0L ? 0L : (System.currentTimeMillis() - last) / 1000L;
+            if (gap >= 10L) {
+                // 앱을 나가 있던 동안의 생활을 한 번에 보정한다.
+                world = WorldSnapshot.parse(NativePet.nativeWorldTick(handle, Math.min((float) gap, 86_400f)));
+            } else {
+                world = WorldSnapshot.parse(NativePet.nativeWorld(handle));
+            }
+            rememberTick(System.currentTimeMillis());
+            petView.setWorld(world, true);
+            updateInfo();
+        }
+        lastTickAt = 0L;
+        ticker.removeCallbacks(tickTask);
+        ticker.postDelayed(tickTask, TICK_MS);
+    }
+
+    @Override
     protected void onPause() {
+        ticker.removeCallbacks(tickTask);
         if (listening) stopListening();
+        if (handle != 0) NativePet.nativeWorldSave(handle);
+        if (PetWorldService.isEnabled(this)) startWorldService(PetWorldService.ACTION_RESUME);
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        ticker.removeCallbacks(tickTask);
         if (recognizer != null) {
             try {
                 recognizer.destroy();
