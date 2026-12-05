@@ -226,13 +226,15 @@ public class PetView extends View {
         float R = Math.min(w, h) / 2f - dp(8);
         computeProjection(cx, cy, R);
         int best = -1;
-        float bestD = dp(52);
+        float bestD = 0f;
         for (int i = 0; i < pets.size(); i++) {
-            // 펫 몸통 중심(발 위 1.2u)
+            // 펫 몸통 중심 — 발바닥에서 위로 2.2u
+            float u = R * 0.050f * persp[i] * camZoom;
             float px = sx[i];
-            float py = sy[i] - R * 0.09f * persp[i] * camZoom * 3.2f;
+            float py = sy[i] - 2.2f * u;
             float d = (float) Math.hypot(x - px, y - py);
-            if (d < bestD) {
+            float reach = Math.max(dp(42), 2.6f * u);
+            if (d < reach && (best < 0 || d < bestD)) {
                 bestD = d;
                 best = i;
             }
@@ -474,7 +476,7 @@ public class PetView extends View {
             float alpha = PetMath.clamp(0.68f + 0.32f * k, 0.55f, 1f);
             float bob = (float) Math.sin(t * (1.6 + p.state.bounce * 2.2) + i) * u * 0.10f * p.state.bounce;
             float px = sx[i];
-            float py = sy[i] - 1.80f * u + bob;
+            float py = sy[i] - 1.62f * u + bob;
             PetArt.draw(canvas, fill, line, text, path, p.state, PetArt.rgb(p.color, 0xFFFFC48C),
                     PetArt.rgb(p.accent, 0xFFFFE7C0), px, py, u, alpha, t + i * 0.7f);
             PetArt.drawEffects(canvas, fill, line, text, path, p.state, px, py - u * 0.2f, u, t + i, alpha);
