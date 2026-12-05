@@ -447,6 +447,10 @@ mod tests {
         assert!(j.contains("\"ok\":true"));
         assert_eq!(j.matches("\"personality\":").count(), 10);
         assert_eq!(j.matches("\"state\":{").count(), 10);
+        // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
+        assert_eq!(j.matches("\"homeX\":").count(), 10);
+        assert_eq!(j.matches("\"atHome\":").count(), 10);
+        assert!(j.contains("\"radius\":11.3"), "{}", &j[..120]);
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {
             assert!(j.contains(name), "missing {name}");
         }
