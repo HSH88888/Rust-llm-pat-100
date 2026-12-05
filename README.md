@@ -7,12 +7,15 @@
 마음에 들지 않으면 그 자리에서 "이 말엔 이 반응이야" 하고 가르칠 수 있다. 가르친 것은 폰 안의 작은 뇌에
 바로 저장된다.
 
+![펫 디자인 미리보기 — 8가지 감정 상태와 10마리](docs/pet-design-preview.png)
+
 - 두뇌: **순수 러스트, 외부 크레이트 0개** (`rust-pet/Cargo.toml` 의 `[dependencies]` 가 비어 있음)
 - 표정: 30감정 × 4강도 = **120개 고유 상태** (id 0..119)
 - 판단: 한국어 글자/자모 n-gram 656차원 → 은닉 64(tanh) → 120(softmax) + 감정 단어 직결(wide)
 - 크기: 파라미터 **64,248개(f32 257KB)**, 추론 **약 0.02ms**(release, 이 컨테이너 기준)
 - 월드: **10마리**, 3D 좌표·이동·친밀도 10×10·감정 전염·생활 틱, `world_state.bin` 원자적 저장
-- 앱: 표준 Java + `Canvas` 만으로 만든 **60fps 2D 동물 펫 + 직접 투영한 3D 공간**, arm64-v8a APK **약 0.89MB**
+- 앱: 표준 Java + `Canvas` 만으로 만든 **60fps 2D 월-E풍 로봇 펫 + 직접 투영한 3D 공간**, arm64-v8a APK **약 0.89MB**
+- 디자인: **월-E(WALL-E) 스타일 소형 탐사 로봇** — 쌍안경 카메라 헤드(목 관절로 갸우뚱·LED 눈), 금속 박스 섀시와 가슴 상태 패널, 집게 팔 2개, 캐터필러 궤도, 안테나. 10마리는 각자 몸통 색과 안테나 형태가 다르다(v1.0.2)
 - 백그라운드: 화면을 꺼도 **24시간** 10마리가 계속 생활(포그라운드 서비스 + 알림)
 
 > LLM 은 쓰지 않는다. 문장을 생성하지 않는다. 대신 귀(인코더)와 120-상태 판단 신경망, 10마리 월드,
@@ -133,7 +136,7 @@ android/                  안드로이드 앱 (표준 Java + Canvas, 외부 라�
   app/src/main/java/com/hsh88888/rustpet/
     MainActivity.java     원형/사각형, 3D 월드, 음성(ko-KR), 30감정 가르치기, 24시간 토글
     PetView.java          직접 투영한 3D 월드: 드래그 회전·핀치 줌·탭 선택·집중 보기·깊이 정렬
-    PetArt.java           귀여운 동물 펫 그리기: 머리·몸통·귀·꼬리·앞발·큰 눈·삼각 코·ω 입·이펙트
+    PetArt.java           월-E풍 로봇 그리기: 쌍안경 헤드·LED 눈, 금속 섀시·가슴 패널, 집게 팔, 캐터필러, 안테나, 이펙트
     PetWorldService.java  24시간 포그라운드 서비스(8초 틱) + 알림 월드 요약
     WorldPet.java         월드 펫 JSON 파서
     WorldSnapshot.java    월드 한 장면 파서
@@ -227,7 +230,7 @@ cd android
 ./gradlew assembleRelease        # R8 + 리소스 축소, 디버그 키 서명 → app-release.apk
 ```
 
-`android/app-debug.apk` 는 위 `assembleRelease` 산출물을 그대로 담은 것이다(886,846B, v2 서명).
+`android/app-debug.apk` 는 위 `assembleRelease` 산출물을 그대로 담은 것이다(886,846B, v2 서명, v1.0.2).
 
 ---
 
@@ -258,7 +261,7 @@ cd android
 | `./gradlew testDebugUnitTest` | **38개 통과** (PetMath 16 · MiniJson 8 · Reaction 8 · WorldSnapshot 6) |
 | PC JVM JNI | 실제 JDK 17 에 `System.load` 후 native 22개 함수 호출, **57개 확인 통과** |
 | APK | `android/app-debug.apk` **886,846B**, `apksigner verify` v2 통과 |
-| APK 구성 | `classes.dex` 65,156B · `lib/arm64-v8a/librust_pet.so` 829,648B · 리소스 약 6.4KB |
+| APK 구성 | `classes.dex` 71,796B · `lib/arm64-v8a/librust_pet.so` 829,648B · 리소스 약 6.4KB |
 | `.so` | JNI 심볼 22개, NEEDED `libdl`·`libm`·`libc` 만, 120상태 이름·`RUSTPET2` 시드 포함 |
 | 상태 | 120개 전부 서로 다른 색·표정·귀/꼬리·움직임 조합임을 테스트가 확인 |
 | 월드 | 10마리 저장/복원, 성향별 다른 반응, 근접 상호작용·친밀도 변화 테스트 통과 |
