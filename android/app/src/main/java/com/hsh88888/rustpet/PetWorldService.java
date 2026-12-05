@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -66,6 +67,7 @@ public class PetWorldService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null || intent.getAction() == null ? ACTION_RESUME : intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            setEnabled(this, false);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -132,10 +134,15 @@ public class PetWorldService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
+        Intent stop = new Intent(this, PetWorldService.class);
+        stop.setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stop, piFlags);
+
         b.setContentTitle("🐾 " + summary)
                 .setContentText("탭하면 10마리를 만나러 가요")
                 .setSmallIcon(R.drawable.ic_stat_paw)
                 .setContentIntent(pi)
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_paw), "24시간 끄기", stopPi).build())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);

@@ -780,6 +780,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     protected void onResume() {
         super.onResume();
         // 앱이 보이는 동안은 앱이 직접 생활을 굴린다(서비스 틱은 잠시 멈춤).
+        backgroundSwitch.setChecked(PetWorldService.isEnabled(this));
         if (PetWorldService.isEnabled(this)) startWorldService(PetWorldService.ACTION_PAUSE);
         if (handle != 0) {
             long last = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_LAST_TICK, 0L);
