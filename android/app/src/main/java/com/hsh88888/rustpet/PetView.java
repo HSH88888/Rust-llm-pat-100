@@ -228,12 +228,12 @@ public class PetView extends View {
         int best = -1;
         float bestD = 0f;
         for (int i = 0; i < pets.size(); i++) {
-            // 펫 몸통 중심 — 발바닥에서 위로 2.2u
+            // 로봇 몸통 중심 — 발바닥에서 위로 1.2u (헤드 -1.4u ~ 궤도 +1.6u 의 가운데)
             float u = R * 0.050f * persp[i] * camZoom;
             float px = sx[i];
-            float py = sy[i] - 2.2f * u;
+            float py = sy[i] - 1.2f * u;
             float d = (float) Math.hypot(x - px, y - py);
-            float reach = Math.max(dp(42), 2.6f * u);
+            float reach = Math.max(dp(44), 3.0f * u);
             if (d < reach && (best < 0 || d < bestD)) {
                 bestD = d;
                 best = i;

@@ -261,7 +261,7 @@ cd android
 | `./gradlew testDebugUnitTest` | **38개 통과** (PetMath 16 · MiniJson 8 · Reaction 8 · WorldSnapshot 6) |
 | PC JVM JNI | 실제 JDK 17 에 `System.load` 후 native 22개 함수 호출, **57개 확인 통과** |
 | APK | `android/app-debug.apk` **886,846B**, `apksigner verify` v2 통과 |
-| APK 구성 | `classes.dex` 71,796B · `lib/arm64-v8a/librust_pet.so` 829,648B · 리소스 약 6.4KB |
+| APK 구성 | `classes.dex` 71,792B · `lib/arm64-v8a/librust_pet.so` 829,648B · 리소스 약 6.4KB |
 | `.so` | JNI 심볼 22개, NEEDED `libdl`·`libm`·`libc` 만, 120상태 이름·`RUSTPET2` 시드 포함 |
 | 상태 | 120개 전부 서로 다른 색·표정·귀/꼬리·움직임 조합임을 테스트가 확인 |
 | 월드 | 10마리 저장/복원, 성향별 다른 반응, 근접 상호작용·친밀도 변화 테스트 통과 |
