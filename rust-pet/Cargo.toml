@@ -1,6 +1,6 @@
 [package]
 name = "rust-pet"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.70"
 description = "말하지 않고 듣기만 하는 순수 러스트 100-상태 감정 펫 (외부 크레이트 0개)"

@@ -213,6 +213,10 @@ pub fn encode_world(w: &World) -> Vec<u8> {
         }
         out.extend_from_slice(&p.yaw.to_le_bytes());
         out.extend_from_slice(&p.energy.to_le_bytes());
+        // v2: 개인 보금자리 좌표와 '집에서 쉬는 중' 상태
+        out.extend_from_slice(&p.home_x.to_le_bytes());
+        out.extend_from_slice(&p.home_z.to_le_bytes());
+        out.push(if p.at_home { 1 } else { 0 });
         out.extend_from_slice(&p.state_id.to_le_bytes());
         for m in p.mood.iter() {
             out.extend_from_slice(&m.to_le_bytes());
@@ -269,7 +273,7 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         Some(v)
     };
     let version = read_u32(bytes, &mut at)?;
-    if version != WORLD_VERSION {
+    if version != WORLD_VERSION && version != 1 {
         return None;
     }
     let tick = read_u64(bytes, &mut at)?;
@@ -294,6 +298,15 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         }
         let yaw = read_f32(bytes, &mut at)?;
         let energy = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
+        let mut home_x = 0.0f32;
+        let mut home_z = 0.0f32;
+        let mut at_home = false;
+        if version >= 2 {
+            home_x = read_f32(bytes, &mut at)?;
+            home_z = read_f32(bytes, &mut at)?;
+            at_home = *bytes.get(at)? != 0;
+            at += 1;
+        }
         let state_id = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
         at += 2;
         let mut mood = [0.0f32; OUT];
@@ -332,6 +345,11 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         p.vel = vel;
         p.yaw = yaw;
         p.energy = energy;
+        if version >= 2 {
+            p.home_x = home_x;
+            p.home_z = home_z;
+            p.at_home = at_home;
+        }
         p.state_id = state_id;
         p.mood = mood;
         p.affinity = affinity;
@@ -432,6 +450,7 @@ mod tests {
         w.pets[4].state_id = 99;
         w.pets[4].learned.push(("배고파".to_string(), 60));
         w.pets[4].affinity[2] = 0.77;
+        w.pets[4].at_home = true;
         w.log.push(LogEntry { tick: 7, a: 1, b: 2, text: "루루와 코코가 인사했어요".into() });
         let bytes = encode_world(&w);
         let back = decode_world(&bytes).expect("decode world");
@@ -440,6 +459,8 @@ mod tests {
         assert_eq!(back.pets[4].state_id, 99);
         assert_eq!(back.pets[4].learned[0].0, "배고파");
         assert!((back.pets[4].affinity[2] - 0.77).abs() < 1e-6);
+        assert!(back.pets[4].at_home, "집에서 쉬는 상태도 저장돼야 한다");
+        assert!((back.pets[4].home_x - w.pets[4].home_x).abs() < 1e-6);
         assert_eq!(back.log.len(), 1);
         assert_eq!(back.log[0].text, "루루와 코코가 인사했어요");
         assert_eq!(back.pets[0].name, "모모");

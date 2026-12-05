@@ -3,6 +3,7 @@ package com.hsh88888.rustpet;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -24,6 +25,9 @@ import android.widget.TextView;
  * 인터넷이 막힌 폰에서도 그대로 돌아간다. 러스트 엔진이 만들어 준 월드 스냅샷(JSON)을
  * {@link #push(String, boolean)} 로 WebView 에 넘기면, 화면 쪽(60fps)이 알아서 보간해
  * 로봇을 움직이고, 로봇끼리의 기계 신호 대화를 광신호·비프로 연출한다.</p>
+ *
+ * <p>화면은 원형/사각형 토글 없이 **둥근 모서리의 풀폭 뷰포트 하나**다. 그 아래 상태 줄·
+ * 신호 줄과 겹치지 않도록 레이아웃에서 자기 몫(weight 1)만 차지한다.</p>
  */
 public class Pet3DView extends FrameLayout {
     public interface OnPetTap {
@@ -43,7 +47,6 @@ public class Pet3DView extends FrameLayout {
     private WorldSnapshot world;
     private OnPetTap tapListener;
     private int selected = 0;
-    private boolean circle = true;
     private boolean focus = false;
     private boolean listening = false;
     private boolean destroyed = false;
@@ -51,7 +54,13 @@ public class Pet3DView extends FrameLayout {
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public Pet3DView(Context context) {
         super(context);
-        setBackgroundColor(0xFFFFF8F0);
+        // 둥근 모서리 뷰포트 — 3D 화면이 상태 줄과 섞이지 않게 한 덩어리로 잘라 낸다.
+        float radius = 18f * getResources().getDisplayMetrics().density;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFFF4E3C4);
+        bg.setCornerRadius(radius);
+        setBackground(bg);
+        setClipToOutline(true);
 
         // WebGL 을 못 쓰는 기기에서는 이 안내가 보인다(앱은 계속 돈다).
         fallback = new TextView(context);
@@ -159,15 +168,6 @@ public class Pet3DView extends FrameLayout {
     public void select(int index) {
         selected = Math.max(0, index);
         run("window.RustPet&&window.RustPet.select(" + selected + ")");
-    }
-
-    public void setShape(boolean isCircle) {
-        circle = isCircle;
-        run("window.RustPet&&window.RustPet.setShape(" + isCircle + ")");
-    }
-
-    public boolean isCircle() {
-        return circle;
     }
 
     public void setFocus(boolean on) {

@@ -17,6 +17,10 @@ public final class WorldPet {
     public float yaw;
     public float energy = 0.5f;
     public float confidence;
+    /** 이 로봇의 개인 보금자리(집 앞마당) 좌표와 '집에서 쉬는 중' 여부 */
+    public float homeX;
+    public float homeZ;
+    public boolean atHome;
     public String friend = "";
     public float friendAffinity;
     public String hint = "";
@@ -41,6 +45,9 @@ public final class WorldPet {
         p.z = MiniJson.f(m.get("z"), 0f);
         p.yaw = MiniJson.f(m.get("yaw"), 0f);
         p.energy = MiniJson.f(m.get("energy"), 0.5f);
+        p.homeX = MiniJson.f(m.get("homeX"), 0f);
+        p.homeZ = MiniJson.f(m.get("homeZ"), 0f);
+        p.atHome = MiniJson.bool(m.get("atHome"), false);
         p.confidence = MiniJson.f(m.get("confidence"), 0f);
         p.friend = MiniJson.str(m.get("friend"), "");
         p.friendAffinity = MiniJson.f(m.get("friendAffinity"), 0f);
@@ -65,6 +72,9 @@ public final class WorldPet {
     /** 선택 정보 한 줄: "모모 · 다정형 · 위로·조금 · 단짝 코코" */
     public String describe() {
         String s = name + " · " + personality + " · " + state.name;
+        if (atHome) {
+            s += " · 보금자리에서 쉬는 중";
+        }
         if (friend != null && !friend.isEmpty() && !friend.equals("-")) {
             s += " · 단짝 " + friend;
         }

@@ -96,10 +96,10 @@ fn main() {
             w.tick(0.5);
         }
         for _ in 0..8 {
-            w.pets[0].pos = [-0.25, 0.0, 0.1];
-            w.pets[1].pos = [0.35, 0.0, 0.1];
-            w.pets[3].pos = [0.9, 0.0, -1.3];
-            w.pets[4].pos = [1.5, 0.0, -1.3];
+            w.pets[0].pos = [-1.80, 0.0, 0.60];
+            w.pets[1].pos = [-1.05, 0.0, 1.15];
+            w.pets[3].pos = [1.70, 0.0, -0.90];
+            w.pets[4].pos = [2.30, 0.0, -1.40];
             w.tick(0.5);
         }
         println!("{}", rust_pet::json::world_json(&w));

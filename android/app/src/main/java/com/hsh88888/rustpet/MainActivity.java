@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 펫 화면 — 3D 월드(10마리), 원형/사각형 디스플레이, 한국어 귀(음성+텍스트),
+ * 펫 화면 — 넓은 3D 마을(10마리·보금자리 10채·공원·놀이터), 한국어 귀(음성+텍스트),
  * 30감정×4강도 가르치기, 24시간 백그라운드 생활까지.
  */
 public class MainActivity extends android.app.Activity implements RecognitionListener {
@@ -48,7 +48,6 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private TextView statusText;
     private EditText input;
     private Button micButton;
-    private Button shapeButton;
     private Button focusButton;
     private Switch backgroundSwitch;
 
@@ -84,7 +83,6 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
         if (!NativePet.load()) {
             status("엔진을 불러오지 못했어요: " + NativePet.loadError());
-            shapeButton.setEnabled(false);
             micButton.setEnabled(false);
             return;
         }
@@ -154,13 +152,6 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         focusButton.setTextSize(11f);
         focusButton.setOnClickListener(v -> toggleFocus());
         header.addView(focusButton);
-
-        shapeButton = new Button(this);
-        shapeButton.setText("사각형");
-        shapeButton.setAllCaps(false);
-        shapeButton.setTextSize(11f);
-        shapeButton.setOnClickListener(v -> toggleShape());
-        header.addView(shapeButton);
         root.addView(header);
 
         petView = new Pet3DView(this);
@@ -175,6 +166,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         LinearLayout.LayoutParams petLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         petLp.topMargin = dp(6);
+        petLp.bottomMargin = dp(4);
         root.addView(petView, petLp);
 
         infoText = new TextView(this);
@@ -294,12 +286,6 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         }
     }
 
-    private void toggleShape() {
-        boolean next = !petView.isCircle();
-        petView.setShape(next);
-        shapeButton.setText(next ? "사각형" : "원형");
-    }
-
     private void toggleFocus() {
         boolean next = !petView.isFocus();
         petView.setFocus(next);
@@ -338,7 +324,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private void updateInfo() {
         WorldPet p = petView.pet(petView.selected());
         if (p != null) {
-            infoText.setText(p.name + " · " + p.personality + " · " + p.state.name);
+            String where = p.atHome ? " · 🏡 보금자리에서 쉬는 중" : "";
+            infoText.setText(p.name + " · " + p.personality + " · " + p.state.name + where);
             String line = p.hint == null || p.hint.isEmpty() ? "" : p.hint;
             if (world != null && !world.summary.isEmpty()) {
                 line = line.isEmpty() ? world.summary : line + "   |   " + world.summary;
@@ -379,7 +366,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             WorldPet p = petView.pet(petView.selected());
             if (p != null) {
                 lastSay = "“" + trimmed + "” → " + p.name + "는 " + p.state.name;
-                infoText.setText(p.name + " · " + p.personality + " · " + p.state.name);
+                infoText.setText(p.name + " · " + p.personality + " · " + p.state.name
+                        + (p.atHome ? " · 🏡 보금자리에서 쉬는 중" : ""));
                 logText.setText(lastSay);
             }
             status("10마리가 각자 성격대로 반응했어요.");

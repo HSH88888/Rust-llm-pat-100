@@ -217,7 +217,7 @@ pub fn world_json(w: &World) -> String {
             }
         }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             esc(p.personality),
@@ -230,6 +230,9 @@ pub fn world_json(w: &World) -> String {
             num(p.yaw),
             num(wrap_pi(p.yaw - std::f32::consts::FRAC_PI_2)),
             num(p.energy),
+            num(p.home_x),
+            num(p.home_z),
+            p.at_home,
             state_json(st),
             num(p.confidence),
             esc(if friend < PET_COUNT { w.pets[friend].name } else { "-" }),
@@ -280,11 +283,14 @@ pub fn world_json(w: &World) -> String {
         ));
     }
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"tick\":{},\"clock\":{},\"selected\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
         w.selected,
+        num(crate::world::WORLD_RADIUS),
+        num(crate::world::HOUSE_RADIUS),
+        num(crate::world::PARK_RADIUS),
         esc(&w.summary()),
         pets,
         log,

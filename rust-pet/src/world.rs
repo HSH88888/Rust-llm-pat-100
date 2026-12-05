@@ -6,6 +6,7 @@
 //! * 10×10 친밀도 행렬과 최근 교류 로그를 기억하고 `world_state.bin` 에 원자적으로 저장한다.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::brain::PetBrain;
 use crate::encoder::encode;
@@ -19,11 +20,20 @@ use crate::teacher;
 pub const PET_COUNT: usize = 10;
 pub const WORLD_FILE: &str = "world_state.bin";
 pub const WORLD_MAGIC: &[u8; 8] = b"RUSTWLD1";
-pub const WORLD_VERSION: u32 = 1;
-/// 펫이 돌아다니는 바닥 반경(월드 단위)
-pub const WORLD_RADIUS: f32 = 2.9;
+pub const WORLD_VERSION: u32 = 2;
+/// 마을 대지 반경(월드 단위) — 집 10채·공원·놀이터가 들어가는 넓이
+pub const WORLD_RADIUS: f32 = 11.3;
+/// 집 10채가 놓이는 반경 (18° + 36°×i)
+pub const HOUSE_RADIUS: f32 = 9.4;
+/// 집 앞마당에서 쉬는 자리의 반경 — 현관 타일 끝
+pub const HOUSE_STAND_RADIUS: f32 = 7.9;
+/// 가운데 공원 잔디 반경
+pub const PARK_RADIUS: f32 = 4.55;
+/// 놀이터 중심 방향(라디안)과 반경 — pet3d.js 와 같은 값
+pub const PLAYGROUND_ANGLE: f32 = 0.05;
+pub const PLAYGROUND_RADIUS: f32 = 5.6;
 /// 서로 인식하는 거리
-pub const MEET_DISTANCE: f32 = 0.95;
+pub const MEET_DISTANCE: f32 = 1.0;
 /// 한 번의 신호 대화가 이어지는 시간(초) — 이 동안 둘은 마주 서서 움직이지 않는다.
 pub const TALK_SECONDS: f32 = 4.4;
 /// 동시에 벌어질 수 있는 대화 수(화면 연출 부담을 제한)
@@ -147,6 +157,14 @@ pub struct Pet {
     pub yaw: f32,
     pub target: [f32; 3],
     pub energy: f32,
+    /// 이 로봇의 개인 보금자리 — 집 앞마당 좌표와 집을 바라보는 방향
+    pub home_x: f32,
+    pub home_z: f32,
+    pub home_yaw: f32,
+    /// 지금 자기 보금자리에서 쉬는 중인가(사생활)
+    pub at_home: bool,
+    /// 보금자리에 들어온 시각(초) — 최소 휴식 시간을 지킨다(저장하지 않음)
+    home_since: f32,
     pub mood: [f32; OUT],
     pub state_id: u16,
     pub confidence: f32,
@@ -199,11 +217,176 @@ fn seed_mood(e: usize) -> [f32; OUT] {
     m
 }
 
+/// 집 i 의 방위각 — pet3d.js 의 `(18 + i*36)°` 와 같다.
+pub fn home_angle(i: usize) -> f32 {
+    (18.0 + 36.0 * (i.min(PET_COUNT - 1)) as f32) * std::f32::consts::PI / 180.0
+}
+
+/// 집 i 의 앞마당 좌표와, 마을 가운데를 바라보는 yaw.
+/// 현관 한쪽으로 살짝 비켜 서서 문과 문 위 램프를 가리지 않는다.
+pub fn home_point(i: usize) -> ([f32; 2], f32) {
+    let a = home_angle(i);
+    let (sa, ca) = a.sin_cos();
+    let x = sa * HOUSE_STAND_RADIUS + ca * 0.62;
+    let z = ca * HOUSE_STAND_RADIUS - sa * 0.62;
+    let yaw = (-z).atan2(-x) + std::f32::consts::FRAC_PI_2;
+    ([x, z], yaw)
+}
+
+pub fn playground_center() -> (f32, f32) {
+    (
+        PLAYGROUND_ANGLE.sin() * PLAYGROUND_RADIUS,
+        PLAYGROUND_ANGLE.cos() * PLAYGROUND_RADIUS,
+    )
+}
+
+/// 놀이터 로컬 좌표(pet3d.js 의 group 안 좌표)를 월드 좌표로.
+fn playground_world(lx: f32, lz: f32) -> (f32, f32) {
+    let (cx, cz) = playground_center();
+    let a = PLAYGROUND_ANGLE + std::f32::consts::PI;
+    let (s, c) = a.sin_cos();
+    (cx + lx * c + lz * s, cz - lx * s + lz * c)
+}
+
+/// 혼자 쉬고 싶은 기분 — 나른함·졸림·시무룩·삐짐·지침.
+fn solo_mood(e: usize) -> bool {
+    matches!(e, 12 | 13 | 24 | 25 | 29)
+}
+
+fn push_out_circle(p: &mut [f32; 3], cx: f32, cz: f32, r: f32) {
+    let dx = p[0] - cx;
+    let dz = p[2] - cz;
+    let d = (dx * dx + dz * dz).sqrt();
+    let min = r + 0.36; // 로봇 몸 반지름
+    if d < min {
+        if d < 1e-4 {
+            p[0] = cx + min;
+        } else {
+            p[0] = cx + dx / d * min;
+            p[2] = cz + dz / d * min;
+        }
+    }
+}
+
+/// 마을 구조물(분수·나무·벤치·가로등·놀이터 기구)을 원으로 근사한 반발 목록.
+fn blockers() -> &'static [(f32, f32, f32)] {
+    static B: OnceLock<Vec<(f32, f32, f32)>> = OnceLock::new();
+    B.get_or_init(|| {
+        // 분수
+        let mut v: Vec<(f32, f32, f32)> = vec![(0.0, 0.0, 1.16)];
+        // 나무 — pet3d.js 의 makeTree 좌표
+        const TREES: [(f32, f32, f32); 14] = [
+            (3.38, 0.4, 0.62),
+            (-3.32, 0.58, 0.66),
+            (2.52, -2.72, 0.58),
+            (-2.48, -2.78, 0.56),
+            (-1.62, 3.62, 0.62),
+            (-0.62, -3.52, 0.6),
+            (3.14, 2.2, 0.55),
+            (-3.14, -1.92, 0.57),
+            (7.55, 4.6, 0.7),
+            (-7.4, 5.0, 0.66),
+            (5.6, -6.4, 0.64),
+            (-6.2, -6.0, 0.6),
+            (8.6, -3.6, 0.62),
+            (-9.0, -3.0, 0.56),
+        ];
+        v.extend_from_slice(&TREES);
+        let (tx, tz) = playground_world(2.05, -1.85);
+        v.push((tx, tz, 0.34));
+        // 공원 벤치 4 + 산책로 벤치 2
+        for deg in [40.0f32, 140.0, 220.0, 320.0] {
+            let a = deg.to_radians();
+            let r = PARK_RADIUS - 0.85;
+            v.push((a.sin() * r, a.cos() * r, 0.62));
+        }
+        for a in [1.12f32, 1.95] {
+            v.push((a.sin() * 6.32, a.cos() * 6.32, 0.62));
+        }
+        // 가로등 — 공원 둘레 8 + 마을 둘레 5
+        for k in 0..8 {
+            let a = (k as f32 / 8.0) * std::f32::consts::TAU + 0.2;
+            let diff = ((a - PLAYGROUND_ANGLE + std::f32::consts::TAU * 1.5)
+                % std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            if diff.abs() < 0.55 {
+                continue;
+            }
+            let r = PARK_RADIUS + 1.98;
+            v.push((a.sin() * r, a.cos() * r, 0.18));
+        }
+        for k in 0..5 {
+            let a = (k as f32 / 5.0) * std::f32::consts::TAU + 0.55;
+            v.push((a.sin() * 10.55, a.cos() * 10.55, 0.18));
+        }
+        // 놀이터 기구 — 미끄럼틀·시소·회전판
+        for &(lx, lz, r) in &[(-1.06f32, -0.5, 0.95), (0.18, -1.42, 0.85), (1.12, 0.62, 0.85)] {
+            let (x, z) = playground_world(lx, lz);
+            v.push((x, z, r));
+        }
+        v
+    })
+}
+
+/// 마을 구조물·집과 겹치면 밖으로 부드럽게 밀어낸다.
+fn avoid(p: &mut [f32; 3]) {
+    for &(cx, cz, r) in blockers() {
+        push_out_circle(p, cx, cz, r);
+    }
+    // 개인 집 10채 — 집의 로컬 축(안쪽 u, 옆 v)으로 침투를 풀어낸다.
+    for h in 0..PET_COUNT {
+        let a = home_angle(h);
+        let (sa, ca) = a.sin_cos();
+        let (hx, hz) = (sa * HOUSE_RADIUS, ca * HOUSE_RADIUS);
+        let (ux, uz) = (-sa, -ca); // 집에서 마을 중심 쪽
+        let (vx, vz) = (ca, -sa); // 집 정면의 오른쪽
+        let dx = p[0] - hx;
+        let dz = p[2] - hz;
+        let d = dx * ux + dz * uz;
+        let l = dx * vx + dz * vz;
+        let (hd, hl) = (1.14f32, 1.2f32);
+        if d.abs() < hd && l.abs() < hl {
+            if hl - l.abs() < hd - d.abs() {
+                let nl = if l >= 0.0 { hl } else { -hl };
+                p[0] = hx + ux * d + vx * nl;
+                p[2] = hz + uz * d + vz * nl;
+            } else {
+                let nd = if d >= 0.0 { hd } else { -hd };
+                p[0] = hx + ux * nd + vx * l;
+                p[2] = hz + uz * nd + vz * l;
+            }
+        }
+    }
+    let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
+    let lim = WORLD_RADIUS - 0.45;
+    if r > lim {
+        p[0] *= lim / r;
+        p[2] *= lim / r;
+    }
+}
+
 fn new_pet(id: usize, rng: &mut Rng) -> Pet {
     let d = &DESIGNS[id];
-    let angle = id as f32 / PET_COUNT as f32 * std::f32::consts::TAU;
-    let radius = 1.55 + rng.f32() * 0.95;
-    let pos = [angle.cos() * radius, 0.0, angle.sin() * radius];
+    let ([home_x, home_z], home_yaw) = home_point(id);
+    // 첫 장면부터 마을이 살아 보이도록 — 분수 옆·산책로·나무 아래·놀이터·집 앞에
+    // 10마리를 나눠 세운다(시안의 배치와 같은 자리).
+    let (pos, at_home) = match id {
+        0 => ([1.66, 0.0, 1.30], false),
+        1 => ([2.52, 0.0, 1.94], false),
+        2 => ([4.62, 0.0, 2.56], false),
+        3 => ([-4.70, 0.0, 2.48], false),
+        4 => ([-2.10, 0.0, -2.10], false),
+        5 => ([-3.05, 0.0, 1.66], false),
+        6 => {
+            let (px, pz) = playground_world(-0.05, -1.12);
+            ([px, 0.0, pz], false)
+        }
+        7 => {
+            let (px, pz) = playground_world(-1.55, 0.42);
+            ([px, 0.0, pz], false)
+        }
+        _ => ([home_x, 0.0, home_z], true),
+    };
     let favorite = d
         .tweaks
         .iter()
@@ -223,15 +406,24 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         base_tail: d.tail,
         pos,
         vel: [0.0; 3],
-        yaw: angle + std::f32::consts::PI,
+        yaw: (-pos[2]).atan2(-pos[0]) + std::f32::consts::FRAC_PI_2,
         target: pos,
-        energy: 0.65 + rng.f32() * 0.3,
+        energy: if at_home { 0.32 } else { 0.65 + rng.f32() * 0.3 },
+        home_x,
+        home_z,
+        home_yaw,
+        at_home,
+        home_since: 0.0,
         mood: seed_mood(favorite),
         state_id: (favorite * VARIANT_COUNT + 1) as u16,
         confidence: 0.5,
         affinity,
         learned: Vec::new(),
-        hint: format!("{}는 {}예요", d.name, d.personality),
+        hint: if at_home {
+            format!("{}는 보금자리에서 쉬는 중이에요", d.name)
+        } else {
+            format!("{}는 {}예요", d.name, d.personality)
+        },
         bias: bias_for(d.tweaks),
     }
 }
@@ -476,6 +668,11 @@ impl World {
             }
         }
         self.separate();
+        for i in 0..self.pets.len() {
+            if !self.pets[i].at_home {
+                avoid(&mut self.pets[i].pos);
+            }
+        }
         self.interact();
         self.face_partners();
         self.drift(dt);
@@ -528,61 +725,173 @@ impl World {
     }
 
     fn walk(&mut self, i: usize, dt: f32) {
+        // ---- 자기 보금자리에서 쉬는 중: 그 자리에 머물며 에너지를 채운다.
+        if self.pets[i].at_home {
+            let (since, energy) = {
+                let p = &mut self.pets[i];
+                p.pos[0] = p.home_x;
+                p.pos[2] = p.home_z;
+                p.pos[1] = (self.clock * 1.1).sin().abs() * 0.012;
+                p.target = [p.home_x, 0.0, p.home_z];
+                p.vel = [0.0; 3];
+                p.yaw = p.home_yaw;
+                p.energy = (p.energy + dt * 0.018).min(1.0);
+                (self.clock - p.home_since, p.energy)
+            };
+            // 기운이 차거나 너무 오래 혼자 있으면 다시 마을로 나온다.
+            if since > 10.0 && (energy >= 0.92 || since > 75.0) {
+                let target = self.pick_target(i);
+                let name = self.pets[i].name;
+                let p = &mut self.pets[i];
+                p.at_home = false;
+                p.target = target;
+                p.energy = energy.min(0.98);
+                // 쉬고 났으니 평온한 기분으로 — 다시 곧바로 집으로 돌아가지 않게.
+                set_state(p, 11 * VARIANT_COUNT + 1, 0.6);
+                p.hint = format!("{}는 기운을 차려 마을로 나왔어요", name);
+                self.push_log(i, i, format!("{}가 보금자리에서 나와 놀러 나왔어요", name));
+            }
+            return;
+        }
+
+        let mut energy = (self.pets[i].energy - dt * 0.0016).clamp(0.0, 1.0);
+        let (hx, hz, hpos) = (self.pets[i].home_x, self.pets[i].home_z, self.pets[i].pos);
+        // 에너지가 낮거나 혼자 쉬고 싶은 기분이면 자기 집으로 돌아간다.
+        let wants_home = energy < 0.34 || solo_mood(dominant(&self.pets[i].mood));
+        let hdx = hx - hpos[0];
+        let hdz = hz - hpos[2];
+        let home_dist = (hdx * hdx + hdz * hdz).sqrt();
+        if wants_home {
+            if home_dist < 0.3 {
+                let name = self.pets[i].name;
+                let p = &mut self.pets[i];
+                p.at_home = true;
+                p.home_since = self.clock;
+                p.pos = [hx, 0.0, hz];
+                p.target = [hx, 0.0, hz];
+                p.vel = [0.0; 3];
+                p.yaw = p.home_yaw;
+                p.energy = energy.max(0.1);
+                p.hint = format!("{}는 보금자리에서 쉬는 중이에요", name);
+                self.push_log(i, i, format!("{}가 보금자리로 돌아가 쉬기 시작했어요", name));
+                return;
+            }
+            self.pets[i].target = [hx, 0.0, hz];
+            self.pets[i].hint = format!("{}는 보금자리로 돌아가는 중이에요", self.pets[i].name);
+        }
+        energy = self.pets[i].energy;
+        let tired = energy < 0.18;
+        let speed = DESIGNS[i].speed * if tired { 0.55 } else { 1.0 };
+
         let pos = self.pets[i].pos;
         let target = self.pets[i].target;
-        let energy = (self.pets[i].energy - dt * 0.0016).clamp(0.0, 1.0);
-        self.pets[i].energy = energy;
-        let resting = energy < 0.18;
-        let speed = DESIGNS[i].speed * if resting { 0.25 } else { 1.0 };
-
         let dx = target[0] - pos[0];
         let dz = target[2] - pos[2];
         let dist = (dx * dx + dz * dz).sqrt();
-        let mut next_target = target;
-        if dist < 0.16 {
-            // 새 목표: 가끔은 다른 펫 쪽으로, 가끔은 바닥 어딘가로.
-            if self.rng.f32() < 0.32 {
-                let other = self.rng.below(PET_COUNT);
-                let base = self.pets[other].pos;
-                let a = self.rng.range(0.0, std::f32::consts::TAU);
-                let r = self.rng.range(0.9, 1.35);
-                next_target = [base[0] + a.cos() * r, 0.0, base[2] + a.sin() * r];
-            } else {
-                let a = self.rng.range(0.0, std::f32::consts::TAU);
-                let r = self.rng.range(0.4, WORLD_RADIUS);
-                next_target = [a.cos() * r, 0.0, a.sin() * r];
-            }
+        if dist < 0.18 && !wants_home {
+            let next = self.pick_target(i);
+            self.pets[i].target = next;
         }
 
+        let target = self.pets[i].target;
+        let dx = target[0] - pos[0];
+        let dz = target[2] - pos[2];
+        let dist = (dx * dx + dz * dz).sqrt();
         let pet = &mut self.pets[i];
-        pet.target = next_target;
-        if dist >= 0.16 {
+        if dist >= 0.18 {
             let step = (speed * dt).min(dist);
             pet.vel[0] = dx / dist * speed;
             pet.vel[2] = dz / dist * speed;
             pet.pos[0] += dx / dist * step;
             pet.pos[2] += dz / dist * step;
             pet.yaw = dz.atan2(dx) + std::f32::consts::FRAC_PI_2;
+        } else {
+            pet.vel = [0.0; 3];
         }
         // 통통 튀는 높이(감정의 바운스에 비례)
         let b = state(pet.state_id as usize).motion.bounce;
         pet.pos[1] = ((self.clock * (1.4 + b * 2.2) + i as f32).sin().abs()) * (0.02 + 0.06 * b);
+        // 분수·나무·집·놀이터 기구와 겹치지 않게 밀어낸다.
+        avoid(&mut pet.pos);
+        pet.energy = energy;
+    }
 
-        // 바닥 밖으로 나가지 않게
-        let r = (pet.pos[0] * pet.pos[0] + pet.pos[2] * pet.pos[2]).sqrt();
-        if r > WORLD_RADIUS {
-            pet.pos[0] *= WORLD_RADIUS / r;
-            pet.pos[2] *= WORLD_RADIUS / r;
+    /// 공원·분수·벤치·놀이터·다른 로봇 곁 중 한 곳을 새 목표로 고른다.
+    fn pick_target(&mut self, i: usize) -> [f32; 3] {
+        let roll = self.rng.f32();
+        if roll < 0.20 {
+            let other = self.rng.below(PET_COUNT);
+            if other != i && !self.pets[other].at_home {
+                let base = self.pets[other].pos;
+                let a = self.rng.range(0.0, std::f32::consts::TAU);
+                let r = self.rng.range(0.95, 1.4);
+                return [base[0] + a.cos() * r, 0.0, base[2] + a.sin() * r];
+            }
         }
-        if resting {
-            pet.energy = (pet.energy + dt * 0.004).min(1.0);
+        if roll < 0.36 {
+            // 놀이터 모래판 — 기구를 피한 자리
+            const SPOTS: [(f32, f32); 5] = [
+                (0.0, 1.55),
+                (-1.45, 0.75),
+                (1.4, -0.5),
+                (0.05, -0.35),
+                (1.2, 1.35),
+            ];
+            let s = SPOTS[self.rng.below(SPOTS.len())];
+            let (x, z) = playground_world(s.0, s.1);
+            return [x, 0.0, z];
+        }
+        if roll < 0.55 {
+            // 분수 광장 둘레
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            let r = self.rng.range(1.95, 2.95);
+            return [a.sin() * r, 0.0, a.cos() * r];
+        }
+        if roll < 0.72 {
+            // 벤치 앞
+            const BENCH: [(f32, f32); 6] = [
+                (40.0, PARK_RADIUS - 0.85),
+                (140.0, PARK_RADIUS - 0.85),
+                (220.0, PARK_RADIUS - 0.85),
+                (320.0, PARK_RADIUS - 0.85),
+                (64.17, 6.3),
+                (111.73, 6.35),
+            ];
+            let b = BENCH[self.rng.below(BENCH.len())];
+            let a = b.0.to_radians();
+            let r = b.1 - 0.7;
+            return [a.sin() * r, 0.0, a.cos() * r];
+        }
+        // 공원 잔디·산책로
+        let a = self.rng.range(0.0, std::f32::consts::TAU);
+        let r = self.rng.range(3.1, PARK_RADIUS + 0.9);
+        let (x, z) = (a.sin() * r, a.cos() * r);
+        let (px, pz) = playground_center();
+        if ((x - px) * (x - px) + (z - pz) * (z - pz)).sqrt() < 2.3 {
+            return [a.sin() * 3.2, 0.0, a.cos() * 3.2];
+        }
+        [x, 0.0, z]
+    }
+
+    fn push_log(&mut self, a: usize, b: usize, text: String) {
+        self.log.push(LogEntry {
+            tick: self.tick,
+            a,
+            b,
+            text,
+        });
+        if self.log.len() > 24 {
+            self.log.remove(0);
         }
     }
 
-    /// 서로 겹치지 않게 살짝 밀어낸다.
+    /// 서로 겹치지 않게 살짝 밀어낸다(집에서 쉬는 로봇은 그 자리에 둔다).
     fn separate(&mut self) {
         for a in 0..self.pets.len() {
             for b in a + 1..self.pets.len() {
+                if self.pets[a].at_home || self.pets[b].at_home {
+                    continue;
+                }
                 let dx = self.pets[b].pos[0] - self.pets[a].pos[0];
                 let dz = self.pets[b].pos[2] - self.pets[a].pos[2];
                 let d2 = dx * dx + dz * dz;
@@ -604,6 +913,10 @@ impl World {
         let now = self.tick;
         for a in 0..self.pets.len() {
             for b in a + 1..self.pets.len() {
+                // 집에서 쉬는 로봇에게는 말을 걸지 않는다 — 사생활 보장.
+                if self.pets[a].at_home || self.pets[b].at_home {
+                    continue;
+                }
                 if self.talking(a) || self.talking(b) {
                     continue;
                 }
@@ -1054,16 +1367,132 @@ mod tests {
     #[test]
     fn a_signal_exchange_ends_after_a_few_seconds() {
         let mut w = World::new();
-        w.pets[3].pos = [0.0, 0.0, 0.0];
-        w.pets[4].pos = [0.4, 0.0, 0.0];
+        w.pets[3].pos = [3.0, 0.0, -1.5];
+        w.pets[4].pos = [3.4, 0.0, -1.5];
         w.meet_once(3, 4);
         let seq = w.talks[0].seq;
         assert_eq!(w.talks.len(), 1);
         // 서로 멀어지면 새 대화 없이 기존 대화만 끝난다.
-        w.pets[4].pos = [2.2, 0.0, 0.0];
+        w.pets[4].pos = [7.5, 0.0, -1.5];
         w.tick(TALK_SECONDS + 0.5);
-        assert!(!w.talking(3), "대화가 끝나야 한다");
+        assert!(
+            !w.talks
+                .iter()
+                .any(|t| (t.from == 3 && t.to == 4) || (t.from == 4 && t.to == 3)),
+            "멀어진 둘의 대화가 끝나야 한다"
+        );
         assert!(w.talks.iter().all(|t| t.seq != seq), "같은 대화가 남아 있다");
+    }
+
+    #[test]
+    fn ten_homes_sit_in_a_ring_around_the_park() {
+        let mut seen: Vec<(i32, i32)> = Vec::new();
+        for i in 0..PET_COUNT {
+            let ([x, z], yaw) = home_point(i);
+            let r = (x * x + z * z).sqrt();
+            assert!(
+                (r - HOUSE_STAND_RADIUS).abs() < 0.8,
+                "{i}번 집 반경 {r}"
+            );
+            assert!(r > PARK_RADIUS + 2.0, "집이 공원 안에 있다");
+            // 마을 가운데를 바라본다.
+            let fx = (yaw - std::f32::consts::FRAC_PI_2).cos();
+            let fz = (yaw - std::f32::consts::FRAC_PI_2).sin();
+            let dot = (fx * -x + fz * -z) / r;
+            assert!(dot > 0.999, "{i}번 집이 밖을 본다: {dot}");
+            let key = ((x * 10.0) as i32, (z * 10.0) as i32);
+            assert!(!seen.contains(&key), "{i}번 집이 겹친다");
+            seen.push(key);
+        }
+        assert_eq!(seen.len(), PET_COUNT);
+        assert_eq!(WORLD_RADIUS, 11.3);
+    }
+
+    #[test]
+    fn tired_robot_walks_home_and_rests_without_being_disturbed() {
+        let mut w = World::new();
+        w.pets[0].pos = [w.pets[0].home_x, 0.0, w.pets[0].home_z];
+        w.pets[0].energy = 0.12;
+        w.tick(0.5);
+        assert!(w.pets[0].at_home, "에너지가 바닥이면 집으로 돌아가 쉬어야 한다");
+        let start = w.pets[0].energy;
+        // 옆에 다른 로봇을 붙여도 집에서 쉬는 로봇에게는 말을 걸지 않는다.
+        w.pets[1].pos = [w.pets[0].pos[0] + 0.3, 0.0, w.pets[0].pos[2]];
+        for _ in 0..6 {
+            w.tick(1.0);
+        }
+        assert!(w.pets[0].at_home);
+        assert!(w.pets[0].energy > start + 0.05, "집에서 에너지가 회복돼야 한다");
+        assert!(
+            w.talks.iter().all(|t| t.from != 0 && t.to != 0),
+            "집에서 쉬는 로봇에게 말이 걸렸다"
+        );
+        assert!(w.pets[0].hint.contains("보금자리"));
+    }
+
+    #[test]
+    fn rested_robot_comes_back_out_to_the_village() {
+        let mut w = World::new();
+        w.pets[2].pos = [w.pets[2].home_x, 0.0, w.pets[2].home_z];
+        w.pets[2].energy = 0.1;
+        w.tick(0.5);
+        assert!(w.pets[2].at_home);
+        w.pets[2].energy = 0.99;
+        for _ in 0..12 {
+            w.tick(1.0);
+        }
+        assert!(!w.pets[2].at_home, "기운이 차면 다시 나와야 한다");
+        assert!(!solo_mood(dominant(&w.pets[2].mood)), "나올 때는 평온한 기분");
+        assert!(w.log.iter().any(|l| l.text.contains("놀러 나왔")));
+    }
+
+    #[test]
+    fn ten_minutes_of_village_life_stays_inside_and_alive() {
+        let mut w = World::new();
+        let mut rested = 0usize;
+        let mut moved = vec![0.0f32; PET_COUNT];
+        let start: Vec<[f32; 3]> = w.pets.iter().map(|p| p.pos).collect();
+        for _ in 0..600 {
+            w.tick(1.0);
+            if w.pets.iter().any(|p| p.at_home) {
+                rested += 1;
+            }
+            for (i, p) in w.pets.iter().enumerate() {
+                let r = (p.pos[0] * p.pos[0] + p.pos[2] * p.pos[2]).sqrt();
+                assert!(r <= WORLD_RADIUS, "{i}번이 마을 밖으로: {r}");
+                // 어떤 집의 몸통 안에도 들어가 있지 않다.
+                for h in 0..PET_COUNT {
+                    let a = home_angle(h);
+                    let (sa, ca) = a.sin_cos();
+                    let (hx, hz) = (sa * HOUSE_RADIUS, ca * HOUSE_RADIUS);
+                    let dx = p.pos[0] - hx;
+                    let dz = p.pos[2] - hz;
+                    let d = dx * -sa + dz * -ca;
+                    let l = dx * ca + dz * -sa;
+                    let inside = d.abs() < 1.1 && l.abs() < 1.16;
+                    assert!(!inside, "{i}번이 {h}번 집 안에 있다");
+                }
+                moved[i] += ((p.pos[0] - start[i][0]).powi(2)
+                    + (p.pos[2] - start[i][2]).powi(2))
+                    .sqrt();
+            }
+        }
+        assert!(rested > 20, "집에서 쉬는 장면이 {rested}번뿐");
+        assert!(
+            moved.iter().filter(|d| **d > 1.0).count() >= 6,
+            "로봇들이 거의 움직이지 않았다: {moved:?}"
+        );
+        assert!(!w.log.is_empty(), "교류 로그가 없다");
+    }
+
+    #[test]
+    fn robots_do_not_walk_through_the_fountain() {
+        let mut w = World::new();
+        w.pets[5].pos = [0.0, 0.0, 0.0];
+        w.pets[5].energy = 0.9;
+        w.tick(0.2);
+        let r = (w.pets[5].pos[0] * w.pets[5].pos[0] + w.pets[5].pos[2] * w.pets[5].pos[2]).sqrt();
+        assert!(r > 1.4, "분수 안으로 들어갔다: {r}");
     }
 
     #[test]

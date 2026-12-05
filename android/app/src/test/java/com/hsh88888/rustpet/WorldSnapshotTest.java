@@ -88,6 +88,20 @@ public class WorldSnapshotTest {
     }
 
     @Test
+    public void parsesHomeAndRestingState() {
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":9,\"name\":\"포포\","
+                + "\"homeX\":-2.44,\"homeZ\":7.51,\"atHome\":true}]}");
+        WorldPet p = w.pet(0);
+        assertEquals(-2.44f, p.homeX, 1e-4f);
+        assertEquals(7.51f, p.homeZ, 1e-4f);
+        assertTrue(p.atHome);
+        assertTrue(p.describe().contains("보금자리에서 쉬는 중"));
+        WorldSnapshot idle = WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":0}]}");
+        assertFalse(idle.pet(0).atHome);
+        assertFalse(idle.pet(0).describe().contains("보금자리"));
+    }
+
+    @Test
     public void errorJsonIsNotOk() {
         WorldSnapshot w = WorldSnapshot.parse("{\"ok\":false,\"error\":\"pet not open\"}");
         assertFalse(w.ok);
