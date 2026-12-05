@@ -119,7 +119,7 @@ cargo run --release --bin pet -- --json > world.json   # 화면 개발용: 대�
 `android/app/src/main/assets/` 에 **Three.js r128 UMD 번들을 직접 넣었다**(`three.min.js`, 603,445B, MIT).
 CDN 을 쓰지 않으므로 `Phone_internet_only` 처럼 인터넷이 막힌 폰에서도 그대로 돈다.
 
-- `pet3d.html` + `pet3d.js`(58,437B, ES5) — WebGL 캔버스, 원형/사각형 클리핑 프레임, 상단 🔊 토글
+- `pet3d.html` + `pet3d.js`(58,822B, ES5) — WebGL 캔버스, 원형/사각형 클리핑 프레임, 상단 🔊 토글
 - `Pet3DView.java` — `WebView` 를 감싼 뷰. 엔진 스냅샷 JSON 을 `@JavascriptInterface`(탭·준비 알림)와
   `evaluateJavascript` 로 넘기고, 화면은 60fps 로 보간한다(엔진 틱 500ms).
 - 로봇 한 마리는 약 40개 메시로 조립된다:
@@ -293,7 +293,7 @@ cd android
 ./gradlew assembleRelease        # R8 + 리소스 축소, 디버그 키 서명 → app-release.apk
 ```
 
-`android/app-debug.apk` 는 위 `assembleRelease` 산출물을 그대로 담은 것이다(1,063,649B, v2 서명, v1.1.0).
+`android/app-debug.apk` 는 위 `assembleRelease` 산출물을 그대로 담은 것이다(1,063,761B, v2 서명, v1.1.0).
 
 ---
 
@@ -323,8 +323,8 @@ cd android
 | 시드 학습 | 학습 467문장 100%, held-out 30문장 감정 **100%** |
 | `./gradlew testDebugUnitTest` | **41개 통과** (PetMath 16 · MiniJson 8 · Reaction 8 · WorldSnapshot 6 · Talk 3) |
 | PC JVM JNI | 실제 JDK 17 에 `System.load` 후 native 22개 함수 호출, **57개 확인 통과** |
-| APK | `android/app-debug.apk` **1,063,649B**, `apksigner verify` v2 통과 |
-| APK 구성 | `classes.dex` 79,368B · `lib/arm64-v8a/librust_pet.so` 839,288B · `assets/three.min.js` 603,445B · `assets/pet3d.js` 58,437B |
+| APK | `android/app-debug.apk` **1,063,761B**, `apksigner verify` v2 통과 |
+| APK 구성 | `classes.dex` 79,368B · `lib/arm64-v8a/librust_pet.so` 839,288B · `assets/three.min.js` 603,445B · `assets/pet3d.js` 58,822B |
 | `.so` | JNI 심볼 22개, NEEDED `libdl`·`libm`·`libc` 만, 120상태 이름·`RUSTPET2` 시드 포함 |
 | 상태 | 120개 전부 서로 다른 색·표정·귀/꼬리·움직임 조합임을 테스트가 확인 |
 | 월드 | 10마리 저장/복원, 성향별 다른 반응, 근접 상호작용·친밀도 변화 테스트 통과 |

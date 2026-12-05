@@ -1427,6 +1427,16 @@
     beep(660, t + 0.08, 0.08, 'sine', 0.3);
     beep(880, t + 0.16, 0.12, 'triangle', 0.3);
   }
+  // 사용자가 말을 걸었을 때 10마리가 짧게 화답하는 소리
+  function playChirp() {
+    if (!soundOn) return;
+    var ctx = ensureAudio();
+    if (!ctx) return;
+    var t = ctx.currentTime + 0.02;
+    beep(700, t, 0.06, 'triangle', 0.28);
+    beep(940, t + 0.06, 0.07, 'sine', 0.26);
+    beep(1240, t + 0.13, 0.1, 'triangle', 0.22);
+  }
   function setSound(on) {
     soundOn = !!on;
     if (soundOn) {
@@ -1698,7 +1708,10 @@
         playListen();
       }
     },
-    glance: function () { glanceUntil = performance.now() + 1600; },
+    glance: function () {
+      glanceUntil = performance.now() + 1600;
+      playChirp();
+    },
     setSound: function (v) { setSound(v); },
     setSilent: function () { setSound(false); },
     select: function (i) {
