@@ -1,0 +1,10 @@
+# Rust
+rust-pet/target/
+# Android/Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+.DS_Store
