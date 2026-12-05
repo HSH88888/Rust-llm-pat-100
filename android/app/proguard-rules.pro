@@ -5,4 +5,8 @@
 }
 -keep class com.hsh88888.rustpet.MainActivity { *; }
 -keep class com.hsh88888.rustpet.PetView { *; }
+-keep class com.hsh88888.rustpet.Pet3DView { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -dontwarn org.junit.**

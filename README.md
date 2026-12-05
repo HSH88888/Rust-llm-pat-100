@@ -7,6 +7,8 @@
 마음에 들지 않으면 그 자리에서 "이 말엔 이 반응이야" 하고 가르칠 수 있다. 가르친 것은 폰 안의 작은 뇌에
 바로 저장된다.
 
+![Three.js 3D 월드 — 신호를 주고받는 10마리](docs/pet-world-3d-preview.png)
+
 ![펫 디자인 미리보기 — 8가지 감정 상태와 10마리](docs/pet-design-preview.png)
 
 - 두뇌: **순수 러스트, 외부 크레이트 0개** (`rust-pet/Cargo.toml` 의 `[dependencies]` 가 비어 있음)
@@ -14,8 +16,9 @@
 - 판단: 한국어 글자/자모 n-gram 656차원 → 은닉 64(tanh) → 120(softmax) + 감정 단어 직결(wide)
 - 크기: 파라미터 **64,248개(f32 257KB)**, 추론 **약 0.02ms**(release, 이 컨테이너 기준)
 - 월드: **10마리**, 3D 좌표·이동·친밀도 10×10·감정 전염·생활 틱, `world_state.bin` 원자적 저장
-- 앱: 표준 Java + `Canvas` 만으로 만든 **60fps 2D 월-E풍 로봇 펫 + 직접 투영한 3D 공간**, arm64-v8a APK **약 0.89MB**
-- 디자인: **월-E(WALL-E) 스타일 소형 탐사 로봇** — 쌍안경 카메라 헤드(목 관절로 갸우뚱·LED 눈), 금속 박스 섀시와 가슴 상태 패널, 집게 팔 2개, 캐터필러 궤도, 안테나. 10마리는 각자 몸통 색과 안테나 형태가 다르다(v1.0.2)
+- 앱: **Three.js r128(로컬 번들, 603KB) WebGL 3D 월드** + 표준 Java. 인터넷 없이 100% 오프라인, arm64-v8a APK **약 1.06MB**
+- 3D: 10마리를 **실제 3D 지오메트리 그룹**으로 조립(둥근 금속 섀시·쌍안경 카메라 헤드·집게 팔·캐터필러·안테나), 드래그 회전·핀치 줌·로봇 탭 레이캐스팅·집중 보기·원형/사각형 마스크
+- 로봇 신호 언어: 로봇끼리 만나면 **짧은 기계 신호(비프 패턴)** 를 안테나로 주고받고, 받은 쪽이 자기 성향으로 해독해 답신한다 — 화면에 광신호·기호(`♪ ♥ ? ! ⚡ z`)로, 소리를 켜면 실제 전자음으로(v1.1.0)
 - 백그라운드: 화면을 꺼도 **24시간** 10마리가 계속 생활(포그라운드 서비스 + 알림)
 
 > LLM 은 쓰지 않는다. 문장을 생성하지 않는다. 대신 귀(인코더)와 120-상태 판단 신경망, 10마리 월드,
@@ -102,13 +105,69 @@
 - **3D 공간**: 좌표 (x, y, z), 속도·방향(yaw), 에너지, 통통 튀는 높이(감정 바운스에 비례).
 - **친밀도**: 10×10 행렬. 다정형이 슬픈 펫을 만나면 토닥이고 +0.12, 삐진 펫끼리 부딪히면 −0.06.
 - **감정 전염**: 활발형의 신남이 주변에 옮고, 다정형이 울적한 펫에게 위로를 건넨다.
-- **교류 로그**: "모모가 코코를 토닥여 줬어요", "루루의 신남이 별이에게 옮았어요" …
+- **교류 로그**: "모모가 코코를 토닥여 줬어요 · 신호 '둥실~'", "루루의 신남이 별이에게 옮았어요 · 신호 '띠리링~'" …
   조사(이/가, 을/를)는 받침을 보고 고른다.
 - **저장**: `world_state.bin`(RUSTWLD1) — 위치·기분·친밀도·펫별 가르침·로그. tmp→fsync→rename.
 
 ```bash
 cargo run --release --bin pet -- --world "너무 졸려 죽겠어"
+cargo run --release --bin pet -- --json > world.json   # 화면 개발용: 대화가 벌어진 순간의 월드 JSON
 ```
+
+### 3.1 진짜 Three.js 3D 화면
+
+`android/app/src/main/assets/` 에 **Three.js r128 UMD 번들을 직접 넣었다**(`three.min.js`, 603,445B, MIT).
+CDN 을 쓰지 않으므로 `Phone_internet_only` 처럼 인터넷이 막힌 폰에서도 그대로 돈다.
+
+- `pet3d.html` + `pet3d.js`(58,437B, ES5) — WebGL 캔버스, 원형/사각형 클리핑 프레임, 상단 🔊 토글
+- `Pet3DView.java` — `WebView` 를 감싼 뷰. 엔진 스냅샷 JSON 을 `@JavascriptInterface`(탭·준비 알림)와
+  `evaluateJavascript` 로 넘기고, 화면은 60fps 로 보간한다(엔진 틱 500ms).
+- 로봇 한 마리는 약 40개 메시로 조립된다:
+  - 둥근 모서리 금속 섀시(ExtrudeGeometry bevel) + 리벳 + 상판 + 가슴 LED 패널(에너지·확신·감정강도 게이지 3개 + 심장등)
+  - 목 관절 위 **쌍안경 카메라 헤드**: 렌즈 2개 + 베젤 + 유리 + LED 눈동자(15종 표정, 깜빡임은 셔터처럼 닫힘)
+  - 갑판 LED 표시창(입 14종), **집게 팔 2개**(감정의 tail/paw → 팔 자세), **캐터필러 궤도 2개**(이동 시 회전), **안테나 4종**
+  - 바닥 접촉 그림자 + 실제 그림자맵, 선택 링
+- 드래그 회전, 두 손가락 핀치 줌, 탭 레이캐스팅 선택, 집중 보기(선택 로봇으로 카메라 이동),
+  말할 때만 잠깐 카메라 쪽을 쳐다보는 시선 처리
+
+### 3.2 로봇끼리의 신호 언어
+
+펫은 사람 말을 하지 않는다. 대신 **감정(30) + 에너지**를 4~6음짜리 기계 신호로 부호화해 쏘고,
+받은 로봇은 **자기 성향 가중치**(30감정 편향)로 해독해 답신을 돌려준다. 해독한 감정은 그대로 옮는다(감정 전염).
+
+| 신호 | 표기 | 기호 | 리듬 | 뜻 |
+|---|---|---|---|---|
+| greet | 삐-뽀♪ | ♪ | 짧게-짧게-길게 | 인사 |
+| comfort | 둥실~ | ♥ | 길게-부드럽게 | 위로 |
+| joy | 띠리링~ | ✨ | 올라가는 트릴 | 기쁨 전염 |
+| question | 윙-? | ? | 올라가는 미끄럼 | 되묻기 |
+| alert | 찌릿! | ⚡ | 짧게 끊어서 | 놀람·경계 |
+| sleepy | 음-zz | z | 내려가는 느린 파형 | 졸림 |
+| agree | 뽀-삐 | ~ | 짧게-길게 | 동의·평온 |
+| bump | 깡! | ! | 부딪힘 | 부딪힘 |
+
+- 신호마다 **비프 패턴**(`[주파수 배수, 길이(초)]` 4~6개)이 있어 화면이 Web Audio 로 그대로 연주한다(음원 파일 0B).
+- 사이가 가까운(친밀도 높은) 사이나 **보낸 뜻 그대로** 알아듣고, 먼 사이는 자기 성향 쪽으로 비틀어 듣는다.
+  못 알아들으면 `윙-?` 로 되묻는다.
+- 대화가 벌어지는 4.4초 동안 두 로봇은 **서로를 향해 몸과 고개를 돌리고 그 자리에 멈춰 선다**
+  (`world.rs` 의 `Exchange`, `face_partners` — `yaw` 를 상대 방향으로 고정).
+- 스냅샷 JSON 의 `talk` 배열:
+
+```json
+{"ok":true,"clock":41.5,"pets":[…],"talk":[{
+  "seq":11,"fromId":7,"toId":8,"fromName":"별이","toName":"두두","kind":"greet",
+  "signalType":"comfort","signalCode":"둥실~","signalGlyph":"♥","signalTone":0.751,
+  "signalPattern":[[0.9,0.16],[1.0,0.1],[1.12,0.12],[1.12,0.2]],
+  "decoded":"평온","decodedEmotion":11,"replyType":"question","replyCode":"윙-?",
+  "replyPattern":[[0.85,0.1],[0.95,0.08],[1.1,0.08],[1.45,0.18]],
+  "age":2.0,"span":4.32,"progress":0.463}]}
+```
+
+![두 로봇이 마주 서서 신호를 주고받는 장면](docs/pet-signal-preview.png)
+
+- 화면 연출: 보낸 로봇 안테나 끝 LED 가 깜빡이며 **빛 구슬이 상대 머리로 날아가고**, 받은 쪽이 반짝인 뒤
+  **답신 구슬이 돌아온다**. 두 머리 위에는 사람 말풍선 대신 `♪ ♥ ? ! ⚡ z` 기호만 살짝 떠오른다.
+- 소리: 상단 🔊 를 누르면 켜진다(기본 꺼짐). 켜져 있으면 만남·반응 때 짧은 전자음이 실제로 들린다.
 
 ---
 
@@ -123,7 +182,8 @@ rust-pet/                 순수 러스트 두뇌 (crate-type = rlib + cdylib)
   src/teacher.rs          시드 학습용 교사 규칙(30감정 이웃) + 강도 사전확률
   src/corpus.rs           한국어 일상 대화 240문장(+증강 227) = 467개
   src/brain.rs            반응·기분 관성·즉석 학습·정확히 가르친 문장 기억·저장/복원
-  src/world.rs            10마리 3D 월드: 성향·이동·친밀도·감정 전염·생활 틱·교류 로그
+  src/world.rs            10마리 3D 월드: 성향·이동·친밀도·감정 전염·생활 틱·교류 로그·마주 봄
+  src/signals.rs          로봇 신호 언어 사전(8종): 표기·기호·톤·리듬·비프 패턴, 부호화/해독
   src/store.rs            RUSTPET2/RUSTWLD1 바이너리 포맷 + tmp→fsync→rename 원자적 저장
   src/jni.rs              JNI 경계 (JNIEnv 함수 테이블 직접 호출, jni 크레이트 없음)
   src/bin/train_seed.rs   assets/seed.bin 생성기 (재현 가능)
@@ -135,17 +195,20 @@ rust-pet/                 순수 러스트 두뇌 (crate-type = rlib + cdylib)
 android/                  안드로이드 앱 (표준 Java + Canvas, 외부 라이브러리 없음)
   app/src/main/java/com/hsh88888/rustpet/
     MainActivity.java     원형/사각형, 3D 월드, 음성(ko-KR), 30감정 가르치기, 24시간 토글
-    PetView.java          직접 투영한 3D 월드: 드래그 회전·핀치 줌·탭 선택·집중 보기·깊이 정렬
+    Pet3DView.java        Three.js WebGL 을 담은 WebView (스냅샷 push, 탭/집중/소리/시선)
+    PetView.java          2D 미리보기(가르치기 창) — 직접 투영 로봇 그림
     PetArt.java           월-E풍 로봇 그리기: 쌍안경 헤드·LED 눈, 금속 섀시·가슴 패널, 집게 팔, 캐터필러, 안테나, 이펙트
     PetWorldService.java  24시간 포그라운드 서비스(8초 틱) + 알림 월드 요약
     WorldPet.java         월드 펫 JSON 파서
-    WorldSnapshot.java    월드 한 장면 파서
+    WorldSnapshot.java    월드 한 장면 파서(+ 진행 중인 신호 대화)
+    Talk.java             로봇 신호 대화 파서
     NativePet.java        JNI 선언 (librust_pet.so) — 단일 펫 API + 월드 API
     PetState.java         상태 JSON → 화면 파라미터
     Reaction.java         반응 JSON 파서
     MiniJson.java         외부 라이브러리 없는 작은 JSON 파서
     PetMath.java          애니메이션 수학 (단위 테스트 대상)
-  app/src/main/jniLibs/arm64-v8a/librust_pet.so   829,648B
+  app/src/main/assets/  three.min.js(603,445B) · pet3d.html · pet3d.js — 로컬 Three.js 번들
+  app/src/main/jniLibs/arm64-v8a/librust_pet.so   839,288B
   app-debug.apk           빌드된 APK (R8 축소 + 디버그 키 서명)
 tools/lld-linker.py       rust-lld 를 clang 드라이버처럼 보이게 하는 래퍼
 android/build-native.sh   arm64-v8a .so 빌드
@@ -195,7 +258,7 @@ brain.learn_reaction("블루베리 파이", 97);  // 삐짐·조금
 
 ```bash
 cd rust-pet
-cargo test                     # 85개 (lib 79 + 규약/정확도 6)
+cargo test                     # 95개 (lib 89 + 규약/정확도 6)
 cargo test --release           # 1ms 추론 예산 포함
 cargo run --release --bin train_seed          # assets/seed.bin 재생성
 cargo run --release --bin pet -- "오늘 기분 좋아"
@@ -226,18 +289,18 @@ NEEDED 는 `libdl.so`, `libm.so`, `libc.so` 뿐이다.
 ```bash
 cd android
 # SDK 경로: ANDROID_HOME 환경변수 또는 android/local.properties 에 sdk.dir=...
-./gradlew testDebugUnitTest      # 38개
+./gradlew testDebugUnitTest      # 41개
 ./gradlew assembleRelease        # R8 + 리소스 축소, 디버그 키 서명 → app-release.apk
 ```
 
-`android/app-debug.apk` 는 위 `assembleRelease` 산출물을 그대로 담은 것이다(886,846B, v2 서명, v1.0.2).
+`android/app-debug.apk` 는 위 `assembleRelease` 산출물을 그대로 담은 것이다(1,063,649B, v2 서명, v1.1.0).
 
 ---
 
 ## 7. 앱 사용법
 
-1. **3D 월드** — 10마리가 바닥 위를 걸어 다니고 서로 만나 인사하고 토닥인다.
-   손가락으로 드래그해 공간을 돌리고, 두 손가락으로 확대/축소한다.
+1. **3D 월드** — 10마리가 바닥 위를 걸어 다니고, 만나면 마주 서서 기계 신호를 주고받는다.
+   손가락으로 드래그해 공간을 돌리고, 두 손가락으로 확대/축소한다. 오른쪽 위 🔊 로 소리를 켠다.
 2. **펫 탭** — 펫을 콕 누르면 선택되고 아래에 이름·성향·지금 감정·단짝이 뜬다. 그 펫에게만 가르칠 수 있다.
 3. **집중 / 월드** — 상단 버튼으로 선택한 한 마리를 크게 보거나 10마리 월드로 돌아간다.
 4. **원형 / 사각형** — 스마트워치·다마고치 느낌의 원형 ↔ 모니터 느낌의 사각형 전환
@@ -255,16 +318,18 @@ cd android
 
 | 항목 | 결과 |
 |---|---|
-| `cargo test` | **85개 통과** (lib 79 + 규약/정확도 6), 실패 0 |
+| `cargo test` | **95개 통과** (lib 89 + 규약/정확도 6), 실패 0 |
 | `cargo test --release` | 통과 — 200회 추론 평균 < 1ms (실측 약 0.02ms) |
 | 시드 학습 | 학습 467문장 100%, held-out 30문장 감정 **100%** |
-| `./gradlew testDebugUnitTest` | **38개 통과** (PetMath 16 · MiniJson 8 · Reaction 8 · WorldSnapshot 6) |
+| `./gradlew testDebugUnitTest` | **41개 통과** (PetMath 16 · MiniJson 8 · Reaction 8 · WorldSnapshot 6 · Talk 3) |
 | PC JVM JNI | 실제 JDK 17 에 `System.load` 후 native 22개 함수 호출, **57개 확인 통과** |
-| APK | `android/app-debug.apk` **886,846B**, `apksigner verify` v2 통과 |
-| APK 구성 | `classes.dex` 71,792B · `lib/arm64-v8a/librust_pet.so` 829,648B · 리소스 약 6.4KB |
+| APK | `android/app-debug.apk` **1,063,649B**, `apksigner verify` v2 통과 |
+| APK 구성 | `classes.dex` 79,368B · `lib/arm64-v8a/librust_pet.so` 839,288B · `assets/three.min.js` 603,445B · `assets/pet3d.js` 58,437B |
 | `.so` | JNI 심볼 22개, NEEDED `libdl`·`libm`·`libc` 만, 120상태 이름·`RUSTPET2` 시드 포함 |
 | 상태 | 120개 전부 서로 다른 색·표정·귀/꼬리·움직임 조합임을 테스트가 확인 |
 | 월드 | 10마리 저장/복원, 성향별 다른 반응, 근접 상호작용·친밀도 변화 테스트 통과 |
+| 신호 언어 | 8신호 × 4~6음 패턴 검증, 해독(친밀도/성향) 테스트, 마주 봄(yaw)·대화 종료 테스트 통과 |
+| 3D 화면 | 헤드리스 크롬(WebGL/SwiftShader)으로 실제 렌더 캡처해 로봇·광신호·기호 표시 확인 |
 
 ---
 

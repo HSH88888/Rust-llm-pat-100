@@ -1,0 +1,261 @@
+package com.hsh88888.rustpet;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+/**
+ * 진짜 Three.js WebGL 3D 세계를 그리는 화면.
+ *
+ * <p>로컬 에셋(`assets/pet3d.html` + `assets/three.min.js` + `assets/pet3d.js`)만 쓰므로
+ * 인터넷이 막힌 폰에서도 그대로 돌아간다. 러스트 엔진이 만들어 준 월드 스냅샷(JSON)을
+ * {@link #push(String, boolean)} 로 WebView 에 넘기면, 화면 쪽(60fps)이 알아서 보간해
+ * 로봇을 움직이고, 로봇끼리의 기계 신호 대화를 광신호·비프로 연출한다.</p>
+ */
+public class Pet3DView extends FrameLayout {
+    public interface OnPetTap {
+        void onPetTap(int petIndex);
+    }
+
+    private static final String TAG = "Pet3D";
+    private static final String PAGE = "file:///android_asset/pet3d.html";
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final WebView web;
+    private final TextView fallback;
+
+    private volatile boolean ready = false;
+    private String pendingJson = null;
+    private String lastJson = null;
+    private WorldSnapshot world;
+    private OnPetTap tapListener;
+    private int selected = 0;
+    private boolean circle = true;
+    private boolean focus = false;
+    private boolean listening = false;
+    private boolean destroyed = false;
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    public Pet3DView(Context context) {
+        super(context);
+        setBackgroundColor(0xFFFFF8F0);
+
+        // WebGL 을 못 쓰는 기기에서는 이 안내가 보인다(앱은 계속 돈다).
+        fallback = new TextView(context);
+        fallback.setText("3D 화면을 준비하는 중…");
+        fallback.setTextSize(12f);
+        fallback.setTextColor(0xFF8C8496);
+        fallback.setGravity(android.view.Gravity.CENTER);
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        addView(fallback, flp);
+
+        web = new WebView(context);
+        web.setBackgroundColor(Color.TRANSPARENT);
+        web.setVisibility(View.INVISIBLE);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setAllowContentAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        web.setVerticalScrollBarEnabled(false);
+        web.setHorizontalScrollBarEnabled(false);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.addJavascriptInterface(new Bridge(), "PetBridge");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                ready = true;
+                if (pendingJson != null) {
+                    String json = pendingJson;
+                    pendingJson = null;
+                    push(json, false);
+                }
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                Log.i(TAG, m.message() + " @" + m.lineNumber());
+                return true;
+            }
+        });
+        addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web.loadUrl(PAGE);
+    }
+
+    public void setOnPetTap(OnPetTap listener) {
+        this.tapListener = listener;
+    }
+
+    /** 러스트 엔진 스냅샷(JSON)을 화면에 넘긴다. animate=false 면 즉시 이동. */
+    public void setWorld(String json, WorldSnapshot parsed, boolean animate) {
+        if (json == null) return;
+        lastJson = json;
+        if (parsed != null && parsed.ok) {
+            world = parsed;
+            selected = parsed.selected;
+        }
+        if (ready) {
+            push(json, animate);
+        } else {
+            pendingJson = json;
+        }
+    }
+
+    private void push(String json, boolean animate) {
+        if (destroyed) return;
+        // 엔진 JSON 은 우리가 만든 것이라 그대로 JS 객체 리터럴로 넣어도 안전하다.
+        run("window.RustPet&&window.RustPet.setWorld(" + json + "," + (animate ? "true" : "false") + ")");
+        run("(function(){var e=document.getElementById('err');if(e&&!e.hidden){e.hidden=true;}})()");
+        if (fallback.getVisibility() == View.VISIBLE) {
+            web.setVisibility(View.VISIBLE);
+            fallback.setVisibility(View.GONE);
+        }
+    }
+
+    private void run(final String js) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || !ready) return;
+                try {
+                    web.evaluateJavascript(js, null);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "js 실패: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public WorldPet pet(int index) {
+        return world == null ? null : world.pet(index);
+    }
+
+    public int selected() {
+        return selected;
+    }
+
+    public void select(int index) {
+        selected = Math.max(0, index);
+        run("window.RustPet&&window.RustPet.select(" + selected + ")");
+    }
+
+    public void setShape(boolean isCircle) {
+        circle = isCircle;
+        run("window.RustPet&&window.RustPet.setShape(" + isCircle + ")");
+    }
+
+    public boolean isCircle() {
+        return circle;
+    }
+
+    public void setFocus(boolean on) {
+        focus = on;
+        run("window.RustPet&&window.RustPet.setFocus(" + on + ")");
+    }
+
+    public boolean isFocus() {
+        return focus;
+    }
+
+    /** 사용자가 말할 때만 로봇들이 잠깐 카메라 쪽을 쳐다본다. */
+    public void setListening(boolean on) {
+        listening = on;
+        run("window.RustPet&&window.RustPet.setListening(" + on + ")");
+    }
+
+    public boolean isListening() {
+        return listening;
+    }
+
+    /** 말을 건 직후 10마리가 잠깐 이쪽을 본다. */
+    public void glance() {
+        run("window.RustPet&&window.RustPet.glance()");
+    }
+
+    public void setSound(boolean on) {
+        run("window.RustPet&&window.RustPet.setSound(" + on + ")");
+    }
+
+    public void pauseWeb() {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!destroyed) web.onPause();
+            }
+        });
+    }
+
+    public void resumeWeb() {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!destroyed) {
+                    web.onResume();
+                    // 화면 복귀 시 최신 스냅샷을 다시 밀어 준다(놓친 프레임 보정).
+                    if (ready && lastJson != null) push(lastJson, false);
+                }
+            }
+        });
+    }
+
+    public void destroy() {
+        destroyed = true;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    removeView(web);
+                    web.removeJavascriptInterface("PetBridge");
+                    web.destroy();
+                } catch (RuntimeException ignored) {
+                }
+            }
+        });
+    }
+
+    /** JS → 안드로이드. JavaScriptInterface 메서드는 백그라운드 스레드에서 불린다. */
+    private final class Bridge {
+        @JavascriptInterface
+        public void onReady() {
+            Log.i(TAG, "3D 화면 준비 완료");
+        }
+
+        @JavascriptInterface
+        public void onPetTap(int index) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    selected = index;
+                    if (tapListener != null) tapListener.onPetTap(index);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onLog(String message) {
+            Log.i(TAG, String.valueOf(message));
+        }
+    }
+}

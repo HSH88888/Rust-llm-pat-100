@@ -11,6 +11,7 @@ use crate::brain::PetBrain;
 use crate::encoder::encode;
 use crate::net::{emotion_sums, OUT};
 use crate::rng::Rng;
+use crate::signals::{self, Signal};
 use crate::states::{state, EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
 use crate::store;
 use crate::teacher;
@@ -20,9 +21,31 @@ pub const WORLD_FILE: &str = "world_state.bin";
 pub const WORLD_MAGIC: &[u8; 8] = b"RUSTWLD1";
 pub const WORLD_VERSION: u32 = 1;
 /// 펫이 돌아다니는 바닥 반경(월드 단위)
-pub const WORLD_RADIUS: f32 = 2.4;
+pub const WORLD_RADIUS: f32 = 2.9;
 /// 서로 인식하는 거리
 pub const MEET_DISTANCE: f32 = 0.95;
+/// 한 번의 신호 대화가 이어지는 시간(초) — 이 동안 둘은 마주 서서 움직이지 않는다.
+pub const TALK_SECONDS: f32 = 4.4;
+/// 동시에 벌어질 수 있는 대화 수(화면 연출 부담을 제한)
+pub const MAX_TALKS: usize = 3;
+
+/// 로봇끼리 주고받는 신호 대화 한 장면.
+#[derive(Clone, Debug)]
+pub struct Exchange {
+    /// 신호를 먼저 보낸 로봇
+    pub from: usize,
+    /// 받아서 해독한 로봇
+    pub to: usize,
+    /// greet | comfort | spread_joy | friction (세계 사건의 종류)
+    pub kind: &'static str,
+    pub signal: Signal,
+    pub reply: Signal,
+    /// 수신 로봇이 해독한 감정(0..29)
+    pub decoded: usize,
+    pub started: f32,
+    pub until: f32,
+    pub seq: u64,
+}
 
 /// 성향 설명 + 30감정 가중치(1.0 = 보통, 높을수록 그 감정으로 잘 반응)
 struct Design {
@@ -149,6 +172,9 @@ pub struct World {
     pub pets: Vec<Pet>,
     pub log: Vec<LogEntry>,
     pub selected: usize,
+    /// 지금 벌어지고 있는 로봇 신호 대화들
+    pub talks: Vec<Exchange>,
+    talk_seq: u64,
     rng: Rng,
     dir: Option<PathBuf>,
     /// 쌍마다 마지막으로 마주친 틱(저장하지 않음)
@@ -176,7 +202,7 @@ fn seed_mood(e: usize) -> [f32; OUT] {
 fn new_pet(id: usize, rng: &mut Rng) -> Pet {
     let d = &DESIGNS[id];
     let angle = id as f32 / PET_COUNT as f32 * std::f32::consts::TAU;
-    let radius = 1.35 + rng.f32() * 0.75;
+    let radius = 1.55 + rng.f32() * 0.95;
     let pos = [angle.cos() * radius, 0.0, angle.sin() * radius];
     let favorite = d
         .tweaks
@@ -219,6 +245,8 @@ impl World {
             pets,
             log: Vec::new(),
             selected: 0,
+            talks: Vec::new(),
+            talk_seq: 0,
             rng,
             dir: None,
             meet: [[0; PET_COUNT]; PET_COUNT],
@@ -441,12 +469,62 @@ impl World {
         self.clock += dt;
         self.tick += 1;
 
+        self.end_talks();
         for i in 0..self.pets.len() {
-            self.walk(i, dt);
+            if !self.talking(i) {
+                self.walk(i, dt);
+            }
         }
         self.separate();
         self.interact();
+        self.face_partners();
         self.drift(dt);
+    }
+
+    /// 이 로봇이 지금 신호 대화 중인가.
+    pub fn talking(&self, i: usize) -> bool {
+        self.talks.iter().any(|t| t.from == i || t.to == i)
+    }
+
+    /// 이 로봇의 지금 대화(있으면).
+    pub fn talk_of(&self, i: usize) -> Option<&Exchange> {
+        self.talks.iter().find(|t| t.from == i || t.to == i)
+    }
+
+    /// 끝난 대화를 걷어 내고, 남은 대화의 두 로봇을 마주 보게 고정한다.
+    fn end_talks(&mut self) {
+        let now = self.clock;
+        let before = self.talks.len();
+        self.talks.retain(|t| t.until > now);
+        if self.talks.len() != before {
+            // 대화가 끝나면 잠시 뒤 다시 걸어간다.
+            for p in self.pets.iter_mut() {
+                p.vel = [0.0; 3];
+            }
+        }
+        self.face_partners();
+    }
+
+    /// 대화 중인 두 로봇이 서로를 향해 몸을 돌리고, 그 자리에 멈춰 서게 한다.
+    fn face_partners(&mut self) {
+        let pairs: Vec<(usize, usize)> = self.talks.iter().map(|t| (t.from, t.to)).collect();
+        for (a, b) in pairs {
+            if a >= self.pets.len() || b >= self.pets.len() {
+                continue;
+            }
+            let pa = self.pets[a].pos;
+            let pb = self.pets[b].pos;
+            let angle = (pb[2] - pa[2]).atan2(pb[0] - pa[0]);
+            // yaw = 방향각 + 90도 (걸을 때와 같은 규약). 서로 반대 방향을 본다.
+            let ya = angle + std::f32::consts::FRAC_PI_2;
+            let yb = ya + std::f32::consts::PI;
+            for (i, yaw) in [(a, ya), (b, yb)] {
+                let p = &mut self.pets[i];
+                p.yaw = yaw;
+                p.target = p.pos;
+                p.vel = [0.0; 3];
+            }
+        }
     }
 
     fn walk(&mut self, i: usize, dt: f32) {
@@ -463,9 +541,12 @@ impl World {
         let mut next_target = target;
         if dist < 0.16 {
             // 새 목표: 가끔은 다른 펫 쪽으로, 가끔은 바닥 어딘가로.
-            if self.rng.f32() < 0.35 {
+            if self.rng.f32() < 0.32 {
                 let other = self.rng.below(PET_COUNT);
-                next_target = self.pets[other].pos;
+                let base = self.pets[other].pos;
+                let a = self.rng.range(0.0, std::f32::consts::TAU);
+                let r = self.rng.range(0.9, 1.35);
+                next_target = [base[0] + a.cos() * r, 0.0, base[2] + a.sin() * r];
             } else {
                 let a = self.rng.range(0.0, std::f32::consts::TAU);
                 let r = self.rng.range(0.4, WORLD_RADIUS);
@@ -505,9 +586,9 @@ impl World {
                 let dx = self.pets[b].pos[0] - self.pets[a].pos[0];
                 let dz = self.pets[b].pos[2] - self.pets[a].pos[2];
                 let d2 = dx * dx + dz * dz;
-                if d2 > 0.0001 && d2 < 0.36 {
+                if d2 > 0.0001 && d2 < 1.0 {
                     let d = d2.sqrt();
-                    let push = (0.6 - d) * 0.5;
+                    let push = (1.0 - d) * 0.5;
                     let ux = dx / d;
                     let uz = dz / d;
                     self.pets[a].pos[0] -= ux * push;
@@ -523,7 +604,10 @@ impl World {
         let now = self.tick;
         for a in 0..self.pets.len() {
             for b in a + 1..self.pets.len() {
-                if now.saturating_sub(self.meet[a][b]) < 4 && self.meet[a][b] != 0 {
+                if self.talking(a) || self.talking(b) {
+                    continue;
+                }
+                if self.meet[a][b] != 0 && now.saturating_sub(self.meet[a][b]) < 6 {
                     continue;
                 }
                 let dx = self.pets[b].pos[0] - self.pets[a].pos[0];
@@ -531,7 +615,7 @@ impl World {
                 if dx * dx + dz * dz > MEET_DISTANCE * MEET_DISTANCE {
                     continue;
                 }
-                if self.rng.f32() > 0.65 {
+                if self.rng.f32() > 0.75 {
                     continue;
                 }
                 self.meet[a][b] = now;
@@ -541,7 +625,7 @@ impl World {
         }
     }
 
-    fn meet_once(&mut self, a: usize, b: usize) {
+    pub(crate) fn meet_once(&mut self, a: usize, b: usize) {
         let ea = dominant(&self.pets[a].mood);
         let eb = dominant(&self.pets[b].mood);
         let sad = |e: usize| matches!(e, 21 | 22 | 23 | 24 | 25 | 29);
@@ -564,56 +648,90 @@ impl World {
             (a, b, "greet")
         };
 
+        // ---- 로봇 신호 언어: 보낸 쪽이 자기 감정·에너지를 짧은 기계 신호로 부호화한다.
+        let from_emotion = dominant(&self.pets[from].mood);
+        let hint = match kind {
+            "comfort" => Some("comfort"),
+            "spread_joy" => Some("joy"),
+            "friction" => Some("bump"),
+            _ => None, // 인사는 보낸 로봇의 지금 감정 신호를 그대로 쓴다.
+        };
+        let sig = signals::encode(from_emotion, self.pets[from].energy, hint);
+
+        // ---- 받은 쪽은 자기 성향 가중치로 해독한다. 사이가 가까울수록 보낸 뜻대로.
+        let affinity = self.pets[to].affinity[from];
+        let roll = self.rng.f32();
+        let pick = self.rng.f32();
+        let decoded = signals::decode(&sig, &self.pets[to].bias, affinity, roll, pick);
+        let heard_clearly = decoded == signals::signal_emotion(sig.kind);
+        let rk = signals::reply_kind(decoded, heard_clearly, self.rng.f32());
+        let reply = signals::encode(decoded, self.pets[to].energy, Some(rk));
+
+        // 해독한 감정이 그대로 (조금씩) 옮는다 — 소리 없이도 얼굴이 바뀐다.
+        let variant = ((reply.tone * 2.4) as usize).min(VARIANT_COUNT - 1);
+        if kind != "friction" {
+            set_state(
+                &mut self.pets[to],
+                decoded * VARIANT_COUNT + variant,
+                0.55,
+            );
+            // 답신이 보낸 쪽에도 살짝 되돌아온다(쌍방 전염).
+            let mut echo = [0.0f32; OUT];
+            let back = ((sig.tone * 2.4) as usize).min(VARIANT_COUNT - 1);
+            echo[decoded * VARIANT_COUNT + back] = 0.55;
+            for v in 0..VARIANT_COUNT {
+                echo[decoded * VARIANT_COUNT + v] += 0.45 / VARIANT_COUNT as f32;
+            }
+            blend(&mut self.pets[from].mood, &echo, 0.10);
+        }
+
+        self.pets[to].hint = format!(
+            "{}에게서 '{}' 신호를 받았어요",
+            self.pets[from].name, sig.code
+        );
+        self.pets[from].hint = format!(
+            "{}에게 '{}' 신호를 보냈어요",
+            self.pets[to].name, sig.code
+        );
+
         let text = match kind {
             "comfort" => {
-                let e = if self.rng.f32() < 0.6 { 21 } else { 20 };
-                let id = e * VARIANT_COUNT + 1;
-                set_state(&mut self.pets[to], id, 0.55);
                 self.pets[from].affinity[to] = (self.pets[from].affinity[to] + 0.09).min(1.0);
                 self.pets[to].affinity[from] = (self.pets[to].affinity[from] + 0.12).min(1.0);
-                let t = format!(
+                format!(
                     "{}{} {}{} 토닥여 줬어요",
                     self.pets[from].name,
                     subject_particle(self.pets[from].name),
                     self.pets[to].name,
                     object_particle(self.pets[to].name)
-                );
-                self.pets[to].hint = format!("{}가 토닥여 줬어요", self.pets[from].name);
-                t
+                )
             }
             "spread_joy" => {
-                let e = if self.rng.f32() < 0.5 { 7 } else { 0 };
-                let id = e * VARIANT_COUNT + 1;
-                set_state(&mut self.pets[to], id, 0.5);
                 self.pets[from].affinity[to] = (self.pets[from].affinity[to] + 0.05).min(1.0);
                 self.pets[to].affinity[from] = (self.pets[to].affinity[from] + 0.05).min(1.0);
-                let t = format!(
+                format!(
                     "{}의 신남이 {}에게 옮았어요",
                     self.pets[from].name, self.pets[to].name
-                );
-                self.pets[to].hint = format!("{}의 신남이 옮았어요", self.pets[from].name);
-                t
+                )
             }
             "friction" => {
                 self.pets[from].affinity[to] = (self.pets[from].affinity[to] - 0.06).max(0.0);
                 self.pets[to].affinity[from] = (self.pets[to].affinity[from] - 0.06).max(0.0);
-                let t = format!(
+                format!(
                     "{}와 {}가 살짝 부딪혔어요",
                     self.pets[from].name, self.pets[to].name
-                );
-                self.pets[from].hint = format!("{}와 살짝 부딪혔어요", self.pets[to].name);
-                t
+                )
             }
             _ => {
                 self.pets[from].affinity[to] = (self.pets[from].affinity[to] + 0.03).min(1.0);
                 self.pets[to].affinity[from] = (self.pets[to].affinity[from] + 0.03).min(1.0);
-                let t = format!(
+                format!(
                     "{}와 {}가 코를 마주 대고 인사했어요",
                     self.pets[from].name, self.pets[to].name
-                );
-                t
+                )
             }
         };
+        let text = format!("{text} · 신호 '{}'", sig.code);
 
         self.log.push(LogEntry {
             tick: self.tick,
@@ -624,6 +742,25 @@ impl World {
         if self.log.len() > 24 {
             self.log.remove(0);
         }
+
+        // ---- 마주 선 채로 몇 초 동안 신호를 주고받는 장면을 남긴다.
+        self.talk_seq += 1;
+        let span = 3.6 + 0.18 * sig.len as f32;
+        self.talks.push(Exchange {
+            from,
+            to,
+            kind,
+            signal: sig,
+            reply,
+            decoded,
+            started: self.clock,
+            until: self.clock + span,
+            seq: self.talk_seq,
+        });
+        if self.talks.len() > MAX_TALKS {
+            self.talks.remove(0);
+        }
+        self.face_partners();
     }
 
     /// 에너지가 떨어지거나 오래 가만히 있으면 감정이 자연스럽게 흐른다.
@@ -859,5 +996,86 @@ mod tests {
         assert!(s.contains("10마리"));
         assert!(s.contains("가장 신난 펫"));
         assert!(w.pets.iter().any(|p| s.contains(p.name)));
+    }
+
+    #[test]
+    fn meeting_sends_and_answers_a_robot_signal() {
+        let mut w = World::new();
+        w.pets[0].pos = [0.0, 0.0, 0.0];
+        w.pets[1].pos = [0.4, 0.0, 0.0];
+        w.pets[0].energy = 0.9;
+        w.meet_once(0, 1);
+        assert_eq!(w.talks.len(), 1, "one exchange should be running");
+        let t = &w.talks[0];
+        assert!(
+            (t.from == 0 && t.to == 1) || (t.from == 1 && t.to == 0),
+            "{} -> {}",
+            t.from,
+            t.to
+        );
+        // 보낸 신호와 답신이 둘 다 있다.
+        assert!(!t.signal.code.is_empty() && !t.reply.code.is_empty());
+        assert_eq!(t.signal.kind, "joy", "{} {}", t.signal.kind, t.kind);
+        assert!(t.signal.tone > 0.5, "에너지가 높으면 높은 목소리: {}", t.signal.tone);
+        assert!(t.signal.len >= 4);
+        assert!(t.until > t.started);
+        // 대화 기록에 신호 표기가 남는다.
+        let last = w.log.last().expect("log");
+        assert!(last.text.contains("신호 '"), "{}", last.text);
+        assert!(last.text.contains(t.signal.code), "{}", last.text);
+        // 받은 쪽의 얼굴이 해독한 감정으로 바뀐다.
+        assert_eq!(
+            w.pets[t.to].state_id as usize / VARIANT_COUNT,
+            t.decoded
+        );
+    }
+
+    #[test]
+    fn talking_pets_turn_to_face_each_other() {
+        let mut w = World::new();
+        w.pets[2].pos = [-0.5, 0.0, 0.2];
+        w.pets[5].pos = [0.5, 0.0, 0.2];
+        w.meet_once(2, 5);
+        w.tick(0.2);
+        assert!(w.talk_of(2).is_some(), "2번 로봇이 대화 중이어야 한다");
+        let facing = |p: &Pet| {
+            let a = p.yaw - std::f32::consts::FRAC_PI_2;
+            (a.cos(), a.sin())
+        };
+        let fa = facing(&w.pets[2]);
+        let fb = facing(&w.pets[5]);
+        let dot = fa.0 * fb.0 + fa.1 * fb.1;
+        assert!(dot < -0.9, "서로 마주 봐야 한다: dot {dot}");
+        // 둘 다 그 자리에 멈춰 있다.
+        assert_eq!(w.pets[2].target, w.pets[2].pos);
+        assert_eq!(w.pets[5].target, w.pets[5].pos);
+    }
+
+    #[test]
+    fn a_signal_exchange_ends_after_a_few_seconds() {
+        let mut w = World::new();
+        w.pets[3].pos = [0.0, 0.0, 0.0];
+        w.pets[4].pos = [0.4, 0.0, 0.0];
+        w.meet_once(3, 4);
+        let seq = w.talks[0].seq;
+        assert_eq!(w.talks.len(), 1);
+        // 서로 멀어지면 새 대화 없이 기존 대화만 끝난다.
+        w.pets[4].pos = [2.2, 0.0, 0.0];
+        w.tick(TALK_SECONDS + 0.5);
+        assert!(!w.talking(3), "대화가 끝나야 한다");
+        assert!(w.talks.iter().all(|t| t.seq != seq), "같은 대화가 남아 있다");
+    }
+
+    #[test]
+    fn signals_from_close_pairs_move_emotions() {
+        let mut w = World::new();
+        // 두 로봇을 가까이 놓고 오래 생활시킨다.
+        for _ in 0..40 {
+            w.pets[0].pos = [0.0, 0.0, 0.0];
+            w.pets[1].pos = [0.35, 0.0, 0.0];
+            w.tick(0.5);
+        }
+        assert!(w.pets[0].affinity[1] > 0.25, "친밀도가 쌓여야 한다");
+        assert!(w.log.iter().filter(|l| l.text.contains("신호 '")).count() >= 2);
     }
 }

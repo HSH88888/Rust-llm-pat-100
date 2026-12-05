@@ -4,7 +4,8 @@
 
 use crate::brain::Reaction;
 use crate::net::{top_emotions, PARAM_COUNT};
-use crate::states::{state, states, State, STATE_COUNT};
+use crate::signals::{Signal, Tone};
+use crate::states::{state, states, State, EMOTIONS, STATE_COUNT};
 use crate::world::{World, PET_COUNT};
 
 pub fn esc(s: &str) -> String {
@@ -32,6 +33,46 @@ fn num(v: f32) -> String {
 
 fn color(c: [u8; 3]) -> String {
     format!("[{},{},{}]", c[0], c[1], c[2])
+}
+
+/// 방향각을 -π..π 로 접는다.
+fn wrap_pi(mut a: f32) -> f32 {
+    while a > std::f32::consts::PI {
+        a -= std::f32::consts::TAU;
+    }
+    while a < -std::f32::consts::PI {
+        a += std::f32::consts::TAU;
+    }
+    a
+}
+
+/// 로봇 신호의 비프 패턴 [[주파수 배수, 길이(초)], ...] — Web Audio 가 그대로 연주한다.
+fn pattern_json(p: &[Tone; 6], len: usize) -> String {
+    let mut out = String::from("[");
+    for i in 0..len.min(6) {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("[{:.3},{:.3}]", p[i].ratio, p[i].dur));
+    }
+    out.push(']');
+    out
+}
+
+fn signal_json(s: &Signal, prefix: &str) -> String {
+    format!(
+        "\"{}Code\":\"{}\",\"{}Glyph\":\"{}\",\"{}Rhythm\":\"{}\",\"{}Tone\":{},\"{}Pattern\":{}",
+        prefix,
+        esc(s.code),
+        prefix,
+        esc(s.glyph),
+        prefix,
+        esc(s.rhythm),
+        prefix,
+        num(s.tone),
+        prefix,
+        pattern_json(&s.pattern, s.len)
+    )
 }
 
 pub fn face_json(s: &State) -> String {
@@ -176,7 +217,7 @@ pub fn world_json(w: &World) -> String {
             }
         }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"energy\":{},\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             esc(p.personality),
@@ -187,6 +228,7 @@ pub fn world_json(w: &World) -> String {
             num(p.pos[1]),
             num(p.pos[2]),
             num(p.yaw),
+            num(wrap_pi(p.yaw - std::f32::consts::FRAC_PI_2)),
             num(p.energy),
             state_json(st),
             num(p.confidence),
@@ -208,8 +250,37 @@ pub fn world_json(w: &World) -> String {
             esc(&l.text)
         ));
     }
+    // 지금 벌어지고 있는 로봇 신호 대화 — 화면이 광신호·비프로 연출한다.
+    let mut talk = String::with_capacity(1_200);
+    for (i, t) in w.talks.iter().enumerate() {
+        if i > 0 {
+            talk.push(',');
+        }
+        let span = (t.until - t.started).max(0.01);
+        let age = (w.clock - t.started).max(0.0);
+        let progress = (age / span).clamp(0.0, 1.0);
+        talk.push_str(&format!(
+            "{{\"seq\":{},\"fromId\":{},\"toId\":{},\"fromName\":\"{}\",\"toName\":\"{}\",\"kind\":\"{}\",\"signalType\":\"{}\",\"decoded\":\"{}\",\"decodedEmotion\":{},\"decodedKey\":\"{}\",{},\"replyType\":\"{}\",{},\"age\":{},\"span\":{},\"progress\":{}}}",
+            t.seq,
+            t.from,
+            t.to,
+            esc(w.pets[t.from].name),
+            esc(w.pets[t.to].name),
+            t.kind,
+            t.signal.kind,
+            EMOTIONS[t.decoded % EMOTIONS.len()],
+            t.decoded,
+            crate::states::EMOTION_KEYS[t.decoded % EMOTIONS.len()],
+            signal_json(&t.signal, "signal"),
+            t.reply.kind,
+            signal_json(&t.reply, "reply"),
+            num(age),
+            num(span),
+            num(progress)
+        ));
+    }
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"tick\":{},\"clock\":{},\"selected\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"tick\":{},\"clock\":{},\"selected\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
@@ -217,6 +288,7 @@ pub fn world_json(w: &World) -> String {
         esc(&w.summary()),
         pets,
         log,
+        talk,
         PARAM_COUNT
     )
 }
@@ -326,6 +398,39 @@ mod tests {
             assert!(depth >= 0, "unbalanced: {j}");
         }
         assert_eq!(depth, 0);
+    }
+
+    #[test]
+    fn world_json_carries_the_robot_signal_dialogue() {
+        let mut w = World::new();
+        w.pets[0].pos = [0.0, 0.0, 0.0];
+        w.pets[1].pos = [0.4, 0.0, 0.0];
+        w.pets[0].energy = 0.85;
+        w.meet_once(0, 1);
+        let j = world_json(&w);
+        for key in [
+            "\"talk\":[",
+            "\"fromId\":",
+            "\"toId\":",
+            "\"signalType\":",
+            "\"signalCode\":",
+            "\"signalGlyph\":",
+            "\"signalPattern\":[[",
+            "\"replyCode\":",
+            "\"replyPattern\":[[",
+            "\"decoded\":",
+            "\"progress\":",
+            "\"face\":",
+        ] {
+            assert!(j.contains(key), "missing {key}");
+        }
+        // 패턴은 4~6음짜리 [[배수,길이],...] 배열이다.
+        let at = j.find("\"signalPattern\":").expect("pattern");
+        let tail = &j[at..];
+        let end = tail.find("]]").map(|e| e + 2).expect("array end");
+        let arr = &tail[..end];
+        let notes = arr.matches("],[").count() + 1;
+        assert!((4..=6).contains(&notes), "notes {notes}: {arr}");
     }
 
     #[test]

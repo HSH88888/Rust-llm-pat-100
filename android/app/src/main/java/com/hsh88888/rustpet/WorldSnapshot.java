@@ -14,6 +14,8 @@ public final class WorldSnapshot {
     public String summary = "";
     public final List<WorldPet> pets = new ArrayList<>();
     public final List<String> log = new ArrayList<>();
+    /** 지금 벌어지고 있는 로봇 신호 대화들 */
+    public final List<Talk> talk = new ArrayList<>();
 
     public static WorldSnapshot parse(String json) {
         WorldSnapshot w = new WorldSnapshot();
@@ -32,7 +34,18 @@ public final class WorldSnapshot {
             Map<String, Object> l = MiniJson.asObject(o);
             w.log.add(MiniJson.str(l.get("text"), ""));
         }
+        for (Object o : MiniJson.asArray(m.get("talk"))) {
+            w.talk.add(Talk.parse(o));
+        }
         return w;
+    }
+
+    /** 이 펫이 끼어 있는 지금의 신호 대화(없으면 null). */
+    public Talk talkOf(int petId) {
+        for (Talk t : talk) {
+            if (t.involves(petId)) return t;
+        }
+        return null;
     }
 
     public WorldPet pet(int index) {

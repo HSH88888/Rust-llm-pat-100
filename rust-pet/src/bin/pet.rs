@@ -89,6 +89,23 @@ fn main() {
         return;
     }
 
+    if args[0] == "--json" {
+        // 화면(Three.js) 개발·검증용: 대화가 벌어진 순간의 월드 JSON 한 장을 그대로 내보낸다.
+        let mut w = World::new();
+        for _ in 0..8 {
+            w.tick(0.5);
+        }
+        for _ in 0..8 {
+            w.pets[0].pos = [-0.25, 0.0, 0.1];
+            w.pets[1].pos = [0.35, 0.0, 0.1];
+            w.pets[3].pos = [0.9, 0.0, -1.3];
+            w.pets[4].pos = [1.5, 0.0, -1.3];
+            w.tick(0.5);
+        }
+        println!("{}", rust_pet::json::world_json(&w));
+        return;
+    }
+
     if args[0] == "--table" {
         println!("| id | 상태 | 색 | 눈 | 입 | 볼 | 이펙트 | 귀 | 꼬리 | 바운스 | 떨림 | 호흡Hz | 파동 |");
         println!("|---:|---|---|---|---|---|---|---|---|---:|---:|---:|---:|");

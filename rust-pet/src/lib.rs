@@ -15,6 +15,7 @@ pub mod json;
 pub mod lexicon;
 pub mod net;
 pub mod rng;
+pub mod signals;
 pub mod states;
 pub mod store;
 pub mod teacher;

@@ -37,10 +37,10 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private static final int REQ_AUDIO = 401;
     private static final int REQ_NOTIFY = 402;
     private static final int BG = 0xFFFFF8F0;
-    private static final long TICK_MS = 1200L;
+    private static final long TICK_MS = 500L;
 
     private long handle;
-    private PetView petView;
+    private Pet3DView petView;
     private TextView titleText;
     private TextView engineText;
     private TextView infoText;
@@ -94,8 +94,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             return;
         }
         loadStates();
-        world = WorldSnapshot.parse(NativePet.nativeWorld(handle));
-        petView.setWorld(world, false);
+        String firstJson = NativePet.nativeWorld(handle);
+        world = WorldSnapshot.parse(firstJson);
+        petView.setWorld(firstJson, world, false);
         updateInfo();
         status("펫을 콕 눌러 골라 보세요. 말을 걸면 10마리가 각자 성격대로 반응해요.");
         backgroundSwitch.setChecked(PetWorldService.isEnabled(this));
@@ -135,14 +136,14 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titleText = new TextView(this);
-        titleText.setText("🐾 러스트 펫 120");
+        titleText.setText("🤖 러스트 펫 120");
         titleText.setTextSize(20f);
         titleText.setTextColor(0xFF2E2634);
         titleText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         engineText = new TextView(this);
         engineText.setTextSize(10.5f);
         engineText.setTextColor(0xFF8C8496);
-        engineText.setText("30감정 × 4강도 · 10마리");
+        engineText.setText("30감정 × 4강도 · 10마리 · v" + BuildConfig.VERSION_NAME);
         titles.addView(titleText);
         titles.addView(engineText);
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -162,11 +163,12 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         header.addView(shapeButton);
         root.addView(header);
 
-        petView = new PetView(this);
+        petView = new Pet3DView(this);
         petView.setOnPetTap(index -> {
             if (handle != 0) {
-                world = WorldSnapshot.parse(NativePet.nativeWorldSelect(handle, index));
-                petView.setWorld(world, true);
+                String json = NativePet.nativeWorldSelect(handle, index);
+                world = WorldSnapshot.parse(json);
+                petView.setWorld(json, world, true);
             }
             updateInfo();
         });
@@ -285,9 +287,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             Object v = MiniJson.parse(NativePet.nativeVersion());
             int count = MiniJson.i(MiniJson.asObject(v).get("states"), states.size());
             int params = MiniJson.i(MiniJson.asObject(v).get("params"), 0);
-            String version = MiniJson.str(MiniJson.asObject(v).get("version"), "1.0.1");
             engineText.setText(String.format(Locale.KOREA,
-                    "30감정 × 4강도 · %d상태 · 10마리 · v%s", count, version, params));
+                    "30감정 × 4강도 · %d상태 · 10마리 · v%s", count, BuildConfig.VERSION_NAME));
         } catch (RuntimeException e) {
             engineText.setText("상태 목록을 읽지 못했어요");
         }
@@ -314,9 +315,10 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         float dt = lastTickAt == 0 ? TICK_MS / 1000f : Math.min(30f, (now - lastTickAt) / 1000f);
         lastTickAt = now;
         try {
-            world = WorldSnapshot.parse(NativePet.nativeWorldTick(handle, dt));
+            String json = NativePet.nativeWorldTick(handle, dt);
+            world = WorldSnapshot.parse(json);
             rememberTick(now);
-            petView.setWorld(world, true);
+            petView.setWorld(json, world, true);
             if (!lastSay.isEmpty()) {
                 logText.setText(lastSay);
             } else if (world != null && !world.lastLog().isEmpty()) {
@@ -342,6 +344,12 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 line = line.isEmpty() ? world.summary : line + "   |   " + world.summary;
             }
             logText.setText(line);
+            if (world != null) {
+                Talk talk = world.talkOf(p.id);
+                if (talk != null) {
+                    logText.setText(talk.line());
+                }
+            }
         }
     }
 
@@ -360,12 +368,14 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         if (trimmed.isEmpty()) return;
         lastText = trimmed;
         try {
-            world = WorldSnapshot.parse(NativePet.nativeWorldSay(handle, trimmed));
+            String json = NativePet.nativeWorldSay(handle, trimmed);
+            world = WorldSnapshot.parse(json);
             if (world != null && !world.ok) {
                 status("반응을 읽지 못했어요: " + world.error);
                 return;
             }
-            petView.setWorld(world, true);
+            petView.setWorld(json, world, true);
+            petView.glance();
             WorldPet p = petView.pet(petView.selected());
             if (p != null) {
                 lastSay = "“" + trimmed + "” → " + p.name + "는 " + p.state.name;
@@ -398,8 +408,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 .setMessage("가르친 내용과 10마리의 생활 기록을 모두 지우고 처음으로 돌아갈까요?")
                 .setPositiveButton("초기화", (d, which) -> {
                     if (handle == 0) return;
-                    world = WorldSnapshot.parse(NativePet.nativeWorldReset(handle));
-                    petView.setWorld(world, false);
+                    String json = NativePet.nativeWorldReset(handle);
+                    world = WorldSnapshot.parse(json);
+                    petView.setWorld(json, world, false);
                     lastSay = "";
                     updateInfo();
                     status("처음 상태로 돌아갔어요.");
@@ -574,8 +585,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 int id = Math.max(0, Math.min(states.size() - 1, picked[0]));
                 int target = all[0] ? -1 : petView.selected();
-                world = WorldSnapshot.parse(NativePet.nativeWorldTeach(handle, lastText, target, id));
-                petView.setWorld(world, true);
+                String json = NativePet.nativeWorldTeach(handle, lastText, target, id);
+                world = WorldSnapshot.parse(json);
+                petView.setWorld(json, world, true);
                 WorldPet p = petView.pet(all[0] ? 0 : target);
                 lastSay = "가르쳤어요: \"" + lastText + "\" → " + states.get(id).name
                         + (all[0] ? " (모두에게)" : " (" + (p == null ? "" : p.name) + "에게)");
@@ -785,14 +797,16 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         if (handle != 0) {
             long last = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_LAST_TICK, 0L);
             long gap = last == 0L ? 0L : (System.currentTimeMillis() - last) / 1000L;
+            String json;
             if (gap >= 10L) {
                 // 앱을 나가 있던 동안의 생활을 한 번에 보정한다.
-                world = WorldSnapshot.parse(NativePet.nativeWorldTick(handle, Math.min((float) gap, 86_400f)));
+                json = NativePet.nativeWorldTick(handle, Math.min((float) gap, 86_400f));
             } else {
-                world = WorldSnapshot.parse(NativePet.nativeWorld(handle));
+                json = NativePet.nativeWorld(handle);
             }
+            world = WorldSnapshot.parse(json);
             rememberTick(System.currentTimeMillis());
-            petView.setWorld(world, true);
+            petView.setWorld(json, world, true);
             updateInfo();
         }
         lastTickAt = 0L;
@@ -819,6 +833,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             }
             recognizer = null;
         }
+        petView.destroy();
         if (handle != 0) {
             NativePet.nativeClose(handle);
             handle = 0;
