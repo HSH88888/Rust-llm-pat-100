@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::encoder::DIM as IN;
 use crate::net::{Net, CUE_DIM, HIDDEN, OUT};
-use crate::world::{LogEntry, World, WORLD_MAGIC, WORLD_VERSION, PET_COUNT};
+use crate::world::{LogEntry, World, ACTOR_COUNT, MERCHANT, PET_COUNT, REFEREE, WORLD_MAGIC, WORLD_VERSION};
 
 pub const MAGIC: &[u8; 8] = b"RUSTPET2";
 pub const VERSION: u32 = 4;
@@ -198,9 +198,9 @@ pub fn load_file(path: &Path) -> Option<Snapshot> {
 
 // ---------------------------------------------------------------- 월드 저장
 
-/// 10마리 펫의 위치·기분·친밀도·교류 로그를 한 파일에 담는다.
+/// 로봇들의 위치·기분·친밀도·교류 로그와 살림(지갑·집·장비·전적)을 한 파일에 담는다.
 pub fn encode_world(w: &World) -> Vec<u8> {
-    let mut out = Vec::with_capacity(48_000);
+    let mut out = Vec::with_capacity(52_000);
     out.extend_from_slice(WORLD_MAGIC);
     out.extend_from_slice(&WORLD_VERSION.to_le_bytes());
     out.extend_from_slice(&w.tick.to_le_bytes());
@@ -233,6 +233,13 @@ pub fn encode_world(w: &World) -> Vec<u8> {
         let hint = p.hint.as_bytes();
         out.extend_from_slice(&(hint.len() as u32).to_le_bytes());
         out.extend_from_slice(hint);
+        // v3: 살림 — 보유 금액·집 단계·장비·전적
+        out.extend_from_slice(&p.wallet.money.to_le_bytes());
+        out.push(p.wallet.house.clamp(1, 4));
+        out.push(p.wallet.gear.min(3));
+        out.extend_from_slice(&p.wallet.wins.to_le_bytes());
+        out.extend_from_slice(&p.wallet.races.to_le_bytes());
+        out.extend_from_slice(&p.wallet.jobs.to_le_bytes());
     }
     out.extend_from_slice(&(w.log.len() as u32).to_le_bytes());
     for l in &w.log {
@@ -242,6 +249,10 @@ pub fn encode_world(w: &World) -> Vec<u8> {
         out.extend_from_slice(&(l.text.len() as u32).to_le_bytes());
         out.extend_from_slice(l.text.as_bytes());
     }
+    // v3: 마을 경제 — 상인 매출·방문 수·치른 경기 수
+    out.extend_from_slice(&w.shop_revenue.to_le_bytes());
+    out.extend_from_slice(&w.shop_visits.to_le_bytes());
+    out.extend_from_slice(&w.races_run.to_le_bytes());
     let sum = fnv1a(&out);
     out.extend_from_slice(&sum.to_le_bytes());
     out
@@ -273,20 +284,21 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         Some(v)
     };
     let version = read_u32(bytes, &mut at)?;
-    if version != WORLD_VERSION && version != 1 {
+    if !(1..=WORLD_VERSION).contains(&version) {
         return None;
     }
     let tick = read_u64(bytes, &mut at)?;
     let clock = read_f32(bytes, &mut at)?;
     let selected = read_u32(bytes, &mut at)? as usize;
     let count = read_u32(bytes, &mut at)? as usize;
-    if count != PET_COUNT {
+    // v1·v2 저장에는 열 마리만 있다 — 심판·상인은 기본값으로 채운다.
+    if count != PET_COUNT && count != ACTOR_COUNT {
         return None;
     }
     let mut world = World::new();
     world.tick = tick;
     world.clock = clock;
-    world.selected = selected.min(PET_COUNT - 1);
+    world.selected = selected.min(ACTOR_COUNT - 1);
     for i in 0..count {
         let mut pos = [0.0f32; 3];
         let mut vel = [0.0f32; 3];
@@ -313,8 +325,9 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         for m in mood.iter_mut() {
             *m = read_f32(bytes, &mut at)?.max(0.0);
         }
-        let mut affinity = [0.0f32; PET_COUNT];
-        for a in affinity.iter_mut() {
+        let mut affinity = [0.0f32; ACTOR_COUNT];
+        let stored = if version >= 3 { ACTOR_COUNT } else { PET_COUNT };
+        for a in affinity.iter_mut().take(stored) {
             *a = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
         }
         let n = read_u32(bytes, &mut at)? as usize;
@@ -355,6 +368,26 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         p.affinity = affinity;
         p.learned = learned;
         p.hint = hint;
+        if version >= 3 {
+            let money = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+            at += 8;
+            let house = *bytes.get(at)?;
+            at += 1;
+            let gear = *bytes.get(at)?;
+            at += 1;
+            let wins = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+            at += 2;
+            let races = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+            at += 2;
+            let jobs = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+            at += 2;
+            p.wallet.money = money.max(0);
+            p.wallet.house = house.clamp(1, 4);
+            p.wallet.gear = gear.min(3);
+            p.wallet.wins = wins;
+            p.wallet.races = races;
+            p.wallet.jobs = jobs;
+        }
     }
     let n = read_u32(bytes, &mut at)? as usize;
     if n > 200 {
@@ -376,6 +409,12 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         log.push(LogEntry { tick: t, a, b, text });
     }
     world.log = log;
+    if version >= 3 {
+        world.shop_revenue = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+        at += 8;
+        world.shop_visits = read_u32(bytes, &mut at)?;
+        world.races_run = read_u32(bytes, &mut at)?;
+    }
     Some(world)
 }
 
@@ -451,10 +490,19 @@ mod tests {
         w.pets[4].learned.push(("배고파".to_string(), 60));
         w.pets[4].affinity[2] = 0.77;
         w.pets[4].at_home = true;
+        w.pets[4].wallet.money = 7_777_000;
+        w.pets[4].wallet.house = 3;
+        w.pets[4].wallet.gear = 2;
+        w.pets[4].wallet.wins = 4;
+        w.pets[4].wallet.races = 6;
+        w.pets[4].wallet.jobs = 2;
+        w.shop_revenue = 3_400_000;
+        w.shop_visits = 5;
+        w.races_run = 9;
         w.log.push(LogEntry { tick: 7, a: 1, b: 2, text: "루루와 코코가 인사했어요".into() });
         let bytes = encode_world(&w);
         let back = decode_world(&bytes).expect("decode world");
-        assert_eq!(back.pets.len(), 10);
+        assert_eq!(back.pets.len(), ACTOR_COUNT);
         assert_eq!(back.pets[4].pos, [1.0, 0.05, -1.25]);
         assert_eq!(back.pets[4].state_id, 99);
         assert_eq!(back.pets[4].learned[0].0, "배고파");
@@ -464,6 +512,18 @@ mod tests {
         assert_eq!(back.log.len(), 1);
         assert_eq!(back.log[0].text, "루루와 코코가 인사했어요");
         assert_eq!(back.pets[0].name, "모모");
+        // v3: 살림과 마을 경제도 그대로 돌아온다.
+        assert_eq!(back.pets[4].wallet.money, 7_777_000);
+        assert_eq!(back.pets[4].wallet.house, 3);
+        assert_eq!(back.pets[4].wallet.gear, 2);
+        assert_eq!(back.pets[4].wallet.wins, 4);
+        assert_eq!(back.pets[4].wallet.races, 6);
+        assert_eq!(back.pets[4].wallet.jobs, 2);
+        assert_eq!(back.shop_revenue, 3_400_000);
+        assert_eq!(back.shop_visits, 5);
+        assert_eq!(back.races_run, 9);
+        assert_eq!(back.pets[REFEREE].name, "휘슬");
+        assert_eq!(back.pets[MERCHANT].name, "장돌");
     }
 
     #[test]

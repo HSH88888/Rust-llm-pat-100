@@ -200,9 +200,9 @@ pub fn names_json() -> String {
     out
 }
 
-/// 월드 전체(10마리)를 앱에 내려준다. 펫 하나는 자기 표정 전체를 들고 있다.
+/// 월드 전체(열 마리 + 심판 + 상인)를 앱에 내려준다. 펫 하나는 자기 표정과 살림을 들고 있다.
 pub fn world_json(w: &World) -> String {
-    let mut pets = String::with_capacity(12_000);
+    let mut pets = String::with_capacity(16_000);
     for (i, p) in w.pets.iter().enumerate() {
         if i > 0 {
             pets.push(',');
@@ -217,9 +217,10 @@ pub fn world_json(w: &World) -> String {
             }
         }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
+            p.role,
             esc(p.personality),
             p.key,
             color(p.color),
@@ -233,10 +234,20 @@ pub fn world_json(w: &World) -> String {
             num(p.home_x),
             num(p.home_z),
             p.at_home,
+            p.mode.key(),
             state_json(st),
             num(p.confidence),
             esc(if friend < PET_COUNT { w.pets[friend].name } else { "-" }),
             num(best.max(0.0)),
+            p.wallet.money,
+            p.wallet.worth(),
+            p.wallet.house,
+            esc(p.wallet.house_name()),
+            p.wallet.gear,
+            esc(p.wallet.gear_name()),
+            p.wallet.wins,
+            p.wallet.races,
+            p.wallet.jobs,
             esc(&p.hint)
         ));
     }
@@ -282,8 +293,53 @@ pub fn world_json(w: &World) -> String {
             num(progress)
         ));
     }
+    // ---- 왼쪽 트랙 1:1 내기 — 화면이 주자 위치·응원·판정을 중계한다.
+    let race = match &w.race {
+        None => "null".to_string(),
+        Some(r) => {
+            let mut bets = String::new();
+            for (i, b) in r.bets.iter().enumerate() {
+                if i > 0 {
+                    bets.push(',');
+                }
+                let name = if b.who < w.pets.len() {
+                    w.pets[b.who].name
+                } else {
+                    "-"
+                };
+                bets.push_str(&format!(
+                    "{{\"who\":{},\"name\":\"{}\",\"on\":{},\"amount\":{}}}",
+                    b.who,
+                    esc(name),
+                    b.on,
+                    b.amount
+                ));
+            }
+            format!(
+                "{{\"seq\":{},\"phase\":\"{}\",\"aId\":{},\"bId\":{},\"aName\":\"{}\",\"bName\":\"{}\",\"stake\":{},\"progressA\":{},\"progressB\":{},\"speedA\":{},\"speedB\":{},\"proposer\":{},\"note\":\"{}\",\"winnerId\":{},\"bets\":[{}]}}",
+                r.seq,
+                r.phase.key(),
+                r.a,
+                r.b,
+                esc(w.pets[r.a].name),
+                esc(w.pets[r.b].name),
+                r.stake,
+                num(r.progress[0].min(1.0)),
+                num(r.progress[1].min(1.0)),
+                num(r.speed[0]),
+                num(r.speed[1]),
+                r.proposer,
+                esc(&r.note),
+                match r.winner {
+                    Some(win) => format!("{}", r.racer(win as usize)),
+                    None => "-1".to_string(),
+                },
+                bets
+            )
+        }
+    };
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"groundX\":{},\"groundZ\":{},\"track\":{{\"cx\":{},\"cz\":{},\"ax\":{},\"az\":{},\"laneX\":{},\"laneZ\":{}}},\"shopPos\":{{\"x\":{},\"z\":{}}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"racesRun\":{},\"totalWorth\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
@@ -291,6 +347,21 @@ pub fn world_json(w: &World) -> String {
         num(crate::world::WORLD_RADIUS),
         num(crate::world::HOUSE_RADIUS),
         num(crate::world::PARK_RADIUS),
+        num(crate::world::GROUND_X),
+        num(crate::world::GROUND_Z),
+        num(crate::econ::TRACK_CX),
+        num(crate::econ::TRACK_CZ),
+        num(crate::econ::TRACK_AX),
+        num(crate::econ::TRACK_AZ),
+        num(crate::econ::LANE_X),
+        num(crate::econ::LANE_Z),
+        num(crate::econ::SHOP_CX),
+        num(crate::econ::SHOP_CZ),
+        race,
+        w.shop_visits,
+        w.shop_revenue,
+        w.races_run,
+        w.total_worth(),
         esc(&w.summary()),
         pets,
         log,
@@ -440,16 +511,58 @@ mod tests {
     }
 
     #[test]
+    fn world_json_reports_the_track_race_and_the_shop() {
+        let mut w = World::new();
+        for i in 0..PET_COUNT {
+            w.pets[i].energy = 1.0;
+            for j in 0..PET_COUNT {
+                w.pets[i].affinity[j] = 0.9;
+            }
+        }
+        let mut started = false;
+        for _ in 0..400 {
+            w.race_cool = 0.0;
+            if w.try_race_proposal(1, 5) {
+                started = true;
+                break;
+            }
+        }
+        assert!(started, "내기가 열려야 한다");
+        let j = world_json(&w);
+        for key in [
+            "\"race\":{",
+            "\"phase\":\"call\"",
+            "\"stake\":",
+            "\"progressA\":",
+            "\"bets\":[",
+            "\"track\":{",
+            "\"shopPos\":{",
+            "\"shop\":{",
+            "\"totalWorth\":",
+        ] {
+            assert!(j.contains(key), "missing {key}");
+        }
+        // 살림이 로봇마다 실린다 — 10마리 + 심판 + 상인
+        for key in ["\"money\":", "\"house\":", "\"gear\":", "\"races\":", "\"role\":"] {
+            assert_eq!(j.matches(key).count(), 12, "{key}");
+        }
+        assert!(j.contains("\"role\":\"referee\""));
+        assert!(j.contains("\"role\":\"merchant\""));
+        assert!(j.contains("\"money\":10000000"));
+        assert!(j.contains("\"houseName\":\"오두막\""));
+    }
+
+    #[test]
     fn world_json_has_all_ten_pets_and_a_log() {
         let mut w = World::new();
         w.hear(&crate::brain::PetBrain::in_memory(), "안녕");
         let j = world_json(&w);
         assert!(j.contains("\"ok\":true"));
-        assert_eq!(j.matches("\"personality\":").count(), 10);
-        assert_eq!(j.matches("\"state\":{").count(), 10);
+        assert_eq!(j.matches("\"personality\":").count(), 12);
+        assert_eq!(j.matches("\"state\":{").count(), 12);
         // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
-        assert_eq!(j.matches("\"homeX\":").count(), 10);
-        assert_eq!(j.matches("\"atHome\":").count(), 10);
+        assert_eq!(j.matches("\"homeX\":").count(), 12);
+        assert_eq!(j.matches("\"atHome\":").count(), 12);
         assert!(j.contains("\"radius\":11.3"), "{}", &j[..120]);
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {
             assert!(j.contains(name), "missing {name}");

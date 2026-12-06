@@ -47,7 +47,8 @@ else
   # 부분 NDK 에는 libunwind.a 가 없어 빈 스텁으로 채운다(panic=abort 라 실제로 쓰지 않음).
   STUB="$ROOT/rust-pet/target/ndk-stub"
   mkdir -p "$STUB"
-  [ -f "$STUB/libunwind.a" ] || ar rcs "$STUB/libunwind.a"
+  # `ar` 가 없는 환경도 있어 빈 아카이브를 직접 만든다(panic=abort 라 실제로 쓰이지 않음).
+  [ -f "$STUB/libunwind.a" ] || printf '!<arch>\n' > "$STUB/libunwind.a"
   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ROOT/tools/lld-linker.py" \
   RUSTFLAGS="-C panic=abort -C strip=symbols \
     -C link-arg=-L$STUB \

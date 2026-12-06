@@ -4,7 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** nativeWorld* 가 돌려준 월드 한 장면 — 10마리 + 최근 교류 로그 + 요약. */
+/**
+ * nativeWorld* 가 돌려준 월드 한 장면 — 로봇 12마리(마을 10 + 심판 + 상인) +
+ * 최근 교류 로그 + 지금 벌어지는 트랙 내기 + 상점 매출.
+ */
 public final class WorldSnapshot {
     public boolean ok;
     public String error = "";
@@ -17,13 +20,21 @@ public final class WorldSnapshot {
     /** 지금 벌어지고 있는 로봇 신호 대화들 */
     public final List<Talk> talk = new ArrayList<>();
 
+    // ---- 경제 (v1.3.0)
+    /** 트랙 내기(없으면 null) */
+    public RaceState race;
+    public int shopVisits;
+    public long shopRevenue;
+    public int racesRun;
+    public long totalWorth;
+
     public static WorldSnapshot parse(String json) {
         WorldSnapshot w = new WorldSnapshot();
         Map<String, Object> m = MiniJson.asObject(MiniJson.parse(json));
         w.ok = MiniJson.bool(m.get("ok"), false);
         w.error = MiniJson.str(m.get("error"), "");
         if (!w.ok) return w;
-        w.tick = MiniJson.i(m.get("tick"), 0);
+        w.tick = MiniJson.l(m.get("tick"), 0L);
         w.clock = MiniJson.f(m.get("clock"), 0f);
         w.selected = MiniJson.i(m.get("selected"), 0);
         w.summary = MiniJson.str(m.get("summary"), "");
@@ -37,6 +48,13 @@ public final class WorldSnapshot {
         for (Object o : MiniJson.asArray(m.get("talk"))) {
             w.talk.add(Talk.parse(o));
         }
+        Object race = m.get("race");
+        w.race = race instanceof Map ? RaceState.parse(race) : null;
+        Map<String, Object> shop = MiniJson.asObject(m.get("shop"));
+        w.shopVisits = MiniJson.i(shop.get("visits"), 0);
+        w.shopRevenue = MiniJson.l(shop.get("revenue"), 0L);
+        w.racesRun = MiniJson.i(m.get("racesRun"), 0);
+        w.totalWorth = MiniJson.l(m.get("totalWorth"), 0L);
         return w;
     }
 
@@ -53,7 +71,25 @@ public final class WorldSnapshot {
         return pets.get(Math.max(0, Math.min(pets.size() - 1, index)));
     }
 
+    public WorldPet byId(int id) {
+        for (WorldPet p : pets) {
+            if (p.id == id) return p;
+        }
+        return null;
+    }
+
     public String lastLog() {
         return log.isEmpty() ? "" : log.get(log.size() - 1);
+    }
+
+    /** 자산표 한 줄들(자산 많은 순) — 10마리 + 상인 + 심판. */
+    public List<String> assetTable() {
+        return WorldPet.assetTable(pets);
+    }
+
+    /** 경제 한 줄 — "경기 6회 · 상점 매출 2,710만 · 💰 마을 자산 1억 3,360만" */
+    public String economyLine() {
+        return "경기 " + racesRun + "회 · 상점 매출 " + WorldPet.won(shopRevenue)
+                + " · 마을 자산 " + WorldPet.won(totalWorth);
     }
 }

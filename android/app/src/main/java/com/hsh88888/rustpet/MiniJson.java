@@ -54,6 +54,11 @@ public final class MiniJson {
         return o instanceof Number ? (int) Math.round(((Number) o).doubleValue()) : fallback;
     }
 
+    /** 금액처럼 큰 정수 — long 으로 읽는다. */
+    public static long l(Object o, long fallback) {
+        return o instanceof Number ? ((Number) o).longValue() : fallback;
+    }
+
     public static boolean bool(Object o, boolean fallback) {
         return o instanceof Boolean ? (Boolean) o : fallback;
     }

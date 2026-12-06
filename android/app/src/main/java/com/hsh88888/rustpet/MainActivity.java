@@ -49,6 +49,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private EditText input;
     private Button micButton;
     private Button focusButton;
+    private Button assetButton;
+    private TextView walletText;
     private Switch backgroundSwitch;
 
     private final List<PetState> states = new ArrayList<>();
@@ -96,7 +98,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         world = WorldSnapshot.parse(firstJson);
         petView.setWorld(firstJson, world, false);
         updateInfo();
-        status("펫을 콕 눌러 골라 보세요. 말을 걸면 10마리가 각자 성격대로 반응해요.");
+        status("로봇을 콕 누르면 살림을 보여 줘요. [자산]을 누르면 12마리 자산표가 열려요.");
         backgroundSwitch.setChecked(PetWorldService.isEnabled(this));
     }
 
@@ -146,6 +148,13 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         titles.addView(engineText);
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        assetButton = new Button(this);
+        assetButton.setText("자산");
+        assetButton.setAllCaps(false);
+        assetButton.setTextSize(11f);
+        assetButton.setOnClickListener(v -> toggleAsset());
+        header.addView(assetButton);
+
         focusButton = new Button(this);
         focusButton.setText("집중");
         focusButton.setAllCaps(false);
@@ -179,6 +188,16 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ilp.topMargin = dp(8);
         root.addView(infoText, ilp);
+
+        walletText = new TextView(this);
+        walletText.setTextSize(12.5f);
+        walletText.setTextColor(0xFF1D5C3A);
+        walletText.setGravity(Gravity.CENTER);
+        walletText.setText("💰 …");
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wlp.topMargin = dp(2);
+        root.addView(walletText, wlp);
 
         logText = new TextView(this);
         logText.setTextSize(11f);
@@ -286,6 +305,17 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         }
     }
 
+    /** 3D 화면 안의 자산 패널(12마리 보유 금액·집 단계·장비·전적)을 여닫는다. */
+    private void toggleAsset() {
+        boolean next = !petView.isHud();
+        petView.setHud(next);
+        assetButton.setText(next ? "자산 닫기" : "자산");
+        status(next ? "자산 패널을 열었어요 — 로봇 12마리의 살림을 한눈에." : "자산 패널을 닫았어요.");
+        if (world != null) {
+            logText.setText(world.economyLine());
+        }
+    }
+
     private void toggleFocus() {
         boolean next = !petView.isFocus();
         petView.setFocus(next);
@@ -305,7 +335,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             world = WorldSnapshot.parse(json);
             rememberTick(now);
             petView.setWorld(json, world, true);
-            if (!lastSay.isEmpty()) {
+            if (world != null && world.race != null && !world.race.phase.isEmpty()) {
+                logText.setText(world.race.line());
+            } else if (!lastSay.isEmpty()) {
                 logText.setText(lastSay);
             } else if (world != null && !world.lastLog().isEmpty()) {
                 logText.setText(world.lastLog());
@@ -325,7 +357,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         WorldPet p = petView.pet(petView.selected());
         if (p != null) {
             String where = p.atHome ? " · 🏡 보금자리에서 쉬는 중" : "";
-            infoText.setText(p.name + " · " + p.personality + " · " + p.state.name + where);
+            String badge = p.roleLabel().isEmpty() ? "" : p.roleLabel() + " ";
+            infoText.setText(badge + p.name + " · " + p.personality + " · " + p.state.name + where);
+            walletText.setText(p.walletLine());
             String line = p.hint == null || p.hint.isEmpty() ? "" : p.hint;
             if (world != null && !world.summary.isEmpty()) {
                 line = line.isEmpty() ? world.summary : line + "   |   " + world.summary;

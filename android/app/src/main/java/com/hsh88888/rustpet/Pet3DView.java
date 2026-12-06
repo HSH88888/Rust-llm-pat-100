@@ -49,6 +49,7 @@ public class Pet3DView extends FrameLayout {
     private int selected = 0;
     private boolean focus = false;
     private boolean listening = false;
+    private boolean hud = false;
     private boolean destroyed = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -136,6 +137,7 @@ public class Pet3DView extends FrameLayout {
         if (destroyed) return;
         // 엔진 JSON 은 우리가 만든 것이라 그대로 JS 객체 리터럴로 넣어도 안전하다.
         run("window.RustPet&&window.RustPet.setWorld(" + json + "," + (animate ? "true" : "false") + ")");
+        if (hud) run("window.RustPet&&window.RustPet.setHud(true)");
         run("(function(){var e=document.getElementById('err');if(e&&!e.hidden){e.hidden=true;}})()");
         if (fallback.getVisibility() == View.VISIBLE) {
             web.setVisibility(View.VISIBLE);
@@ -192,6 +194,16 @@ public class Pet3DView extends FrameLayout {
     /** 말을 건 직후 10마리가 잠깐 이쪽을 본다. */
     public void glance() {
         run("window.RustPet&&window.RustPet.glance()");
+    }
+
+    /** 자산 패널(마을 12마리의 보유 금액·집 단계·장비·전적)을 3D 화면 안에 띄운다. */
+    public void setHud(boolean on) {
+        hud = on;
+        run("window.RustPet&&window.RustPet.setHud(" + on + ")");
+    }
+
+    public boolean isHud() {
+        return hud;
     }
 
     public void setSound(boolean on) {

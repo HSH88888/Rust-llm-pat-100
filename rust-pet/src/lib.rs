@@ -4,12 +4,14 @@
 //! * [`encoder`] — 한국어 글자/자모 n-gram + 감정 단서 656차원 귀
 //! * [`net`] — 656→64→120 초경량 신경망(64,248 파라미터)
 //! * [`brain`] — 즉각 반응, 기분 관성, Cross-Entropy 즉석 학습, 저장/복원
-//! * [`world`] — 3D 공간의 10마리 펫: 성향·이동·친밀도·감정 전염·생활 틱
+//! * [`world`] — 3D 공간의 로봇 마을: 성향·이동·친밀도·감정 전염·생활 틱
+//! * [`econ`] — 마을 경제(v1.3.0): 지갑·트랙 내기·응원 배당·상점·알바
 //!
 //! 외부 크레이트는 0개다. `Cargo.toml` 의 `[dependencies]` 가 비어 있어야 한다.
 
 pub mod brain;
 pub mod corpus;
+pub mod econ;
 pub mod encoder;
 pub mod json;
 pub mod lexicon;

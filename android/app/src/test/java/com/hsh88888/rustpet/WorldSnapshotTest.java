@@ -2,6 +2,8 @@ package com.hsh88888.rustpet;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -99,6 +101,100 @@ public class WorldSnapshotTest {
         WorldSnapshot idle = WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":0}]}");
         assertFalse(idle.pet(0).atHome);
         assertFalse(idle.pet(0).describe().contains("보금자리"));
+    }
+
+    // ---------------------------------------------------------------- v1.3.0 경제
+
+    private static final String ECONOMY = "{\"ok\":true,\"tick\":40,\"selected\":10,"
+            + "\"summary\":\"12마리 생활 중\",\"totalWorth\":133600000,\"racesRun\":6,"
+            + "\"shop\":{\"visits\":19,\"revenue\":27100000},"
+            + "\"race\":{\"seq\":7,\"phase\":\"run\",\"aId\":3,\"bId\":5,\"aName\":\"보리\",\"bName\":\"토토\","
+            + "\"stake\":500000,\"progressA\":0.28,\"progressB\":0.24,\"note\":\"보리 28% · 토토 24%\","
+            + "\"winnerId\":-1,\"bets\":[{\"who\":0,\"name\":\"모모\",\"on\":0,\"amount\":100000}]},"
+            + "\"pets\":["
+            + "{\"id\":3,\"name\":\"보리\",\"role\":\"villager\",\"money\":4900000,\"worth\":9150000,"
+            + "\"house\":3,\"houseName\":\"정원집\",\"gear\":2,\"gearName\":\"터보칩\","
+            + "\"wins\":2,\"races\":5,\"jobs\":1,\"mode\":\"shop\"},"
+            + "{\"id\":10,\"name\":\"휘슬\",\"role\":\"referee\",\"money\":2545000,\"worth\":2545000,"
+            + "\"house\":1,\"houseName\":\"오두막\",\"gear\":0,\"gearName\":\"없음\",\"wins\":0,\"races\":0},"
+            + "{\"id\":11,\"name\":\"장돌\",\"role\":\"merchant\",\"money\":31100000,\"worth\":31100000,"
+            + "\"house\":1,\"houseName\":\"오두막\",\"gear\":0,\"gearName\":\"없음\",\"wins\":0,\"races\":0}"
+            + "]}";
+
+    @Test
+    public void parsesRobsWalletHouseGearAndRecord() {
+        WorldSnapshot w = WorldSnapshot.parse(ECONOMY);
+        WorldPet bori = w.byId(3);
+        assertEquals(4_900_000L, bori.money);
+        assertEquals(9_150_000L, bori.worth);
+        assertEquals(3, bori.house);
+        assertEquals("정원집", bori.houseName);
+        assertEquals(2, bori.gear);
+        assertEquals("터보칩", bori.gearName);
+        assertEquals(2, bori.wins);
+        assertEquals(5, bori.races);
+        assertEquals(1, bori.jobs);
+        assertEquals("shop", bori.mode);
+        assertEquals("2승/5전", bori.record());
+        assertEquals("💰 490만 · 정원집 · 터보칩 · 2승/5전", bori.walletLine());
+    }
+
+    @Test
+    public void refereeAndMerchantHaveRoleLabels() {
+        WorldSnapshot w = WorldSnapshot.parse(ECONOMY);
+        assertEquals("심판", w.byId(10).roleLabel());
+        assertEquals("상인", w.byId(11).roleLabel());
+        assertEquals("", w.byId(3).roleLabel());
+        assertTrue(w.byId(10).assetRow().startsWith("심판 휘슬"));
+        assertEquals("상인 장돌", w.byId(11).assetRow().split("   ")[0]);
+    }
+
+    @Test
+    public void assetTableIsSortedByWealth() {
+        WorldSnapshot w = WorldSnapshot.parse(ECONOMY);
+        java.util.List<String> rows = w.assetTable();
+        assertEquals(3, rows.size());
+        assertTrue(rows.get(0).startsWith("상인 장돌"));
+        assertTrue(rows.get(2).startsWith("심판 휘슬"));
+    }
+
+    @Test
+    public void parsesTheTrackRaceAndShopRevenue() {
+        WorldSnapshot w = WorldSnapshot.parse(ECONOMY);
+        assertEquals(19, w.shopVisits);
+        assertEquals(27_100_000L, w.shopRevenue);
+        assertEquals(6, w.racesRun);
+        assertEquals(133_600_000L, w.totalWorth);
+        assertNotNull(w.race);
+        assertEquals("run", w.race.phase);
+        assertTrue(w.race.running());
+        assertEquals("보리", w.race.aName);
+        assertEquals(500_000L, w.race.stake);
+        assertEquals(1, w.race.bets);
+        assertEquals(-1, w.race.winnerId);
+        assertTrue(w.race.involves(3) && w.race.involves(5) && !w.race.involves(10));
+        assertEquals("🏁 보리 vs 토토 · 판돈 50만 · 응원 1명 · 28% / 24%", w.race.line());
+        assertTrue(w.economyLine().contains("경기 6회"));
+        assertTrue(w.economyLine().contains("상점 매출 2,710만"));
+    }
+
+    @Test
+    public void aFinishedRaceShowsTheRefereeVerdict() {
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,\"race\":{\"phase\":\"done\","
+                + "\"aName\":\"보리\",\"bName\":\"토토\",\"winnerId\":3,"
+                + "\"note\":\"보리 승! 상금 96만 · 수수료 4만\"},\"pets\":[]}");
+        assertNotNull(w.race);
+        assertTrue(w.race.finished());
+        assertEquals("🏁 보리 승! 상금 96만 · 수수료 4만", w.race.line());
+        assertNull(WorldSnapshot.parse("{\"ok\":true,\"race\":null,\"pets\":[]}").race);
+    }
+
+    @Test
+    public void moneyReadsInKoreanUnits() {
+        assertEquals("1,000만", WorldPet.won(10_000_000L));
+        assertEquals("823만", WorldPet.won(8_234_000L));
+        assertEquals("9,800원", WorldPet.won(9_800L));
+        assertEquals("0원", WorldPet.won(-5L));
     }
 
     @Test
