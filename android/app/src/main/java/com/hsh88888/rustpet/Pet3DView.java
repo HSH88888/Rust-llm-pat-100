@@ -191,7 +191,7 @@ public class Pet3DView extends FrameLayout {
         return listening;
     }
 
-    /** 말을 건 직후 10마리가 잠깐 이쪽을 본다. */
+    /** 말을 건 직후 로봇들이 잠깐 이쪽을 본다. */
     public void glance() {
         run("window.RustPet&&window.RustPet.glance()");
     }

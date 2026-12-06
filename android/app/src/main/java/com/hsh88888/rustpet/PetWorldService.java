@@ -17,7 +17,7 @@ import android.os.Looper;
 /**
  * 24시간 백그라운드 생활 서비스.
  *
- * 화면을 끄거나 앱을 나가도 8초마다 가볍게 틱(배터리 절약)해서 10마리가 계속 돌아다니고,
+ * 화면을 끄거나 앱을 나가도 8초마다 가볍게 틱(배터리 절약)해서 로봇들이 계속 돌아다니고,
  * 서로 만나 감정이 변하고 친밀도를 쌓는다. 앱으로 돌아오면 그 사이 흐른 시간을
  * 러스트 쪽 `catch_up` 이 보정한다. 상단 알림에 지금 월드 요약을 띄운다.
  */
@@ -36,7 +36,7 @@ public class PetWorldService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long handle;
     private long lastAt;
-    private String summary = "10마리 생활 중";
+    private String summary = "12마리 생활 중";
     private boolean ticking;
 
     private final Runnable tick = new Runnable() {
@@ -119,7 +119,7 @@ public class PetWorldService extends Service {
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "펫 24시간 생활",
                 NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("10마리가 백그라운드에서 계속 생활해요");
+        ch.setDescription("로봇 12마리가 백그라운드에서 계속 생활해요");
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }

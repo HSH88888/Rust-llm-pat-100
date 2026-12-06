@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 펫 화면 — 넓은 3D 마을(10마리·보금자리 10채·공원·놀이터), 한국어 귀(음성+텍스트),
+ * 펫 화면 — 3D 마을(로봇 12마리·보금자리 10채·공원·놀이터·트랙·상점), 한국어 귀(음성+텍스트),
  * 30감정×4강도 가르치기, 24시간 백그라운드 생활까지.
  */
 public class MainActivity extends android.app.Activity implements RecognitionListener {
@@ -143,7 +143,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         engineText = new TextView(this);
         engineText.setTextSize(10.5f);
         engineText.setTextColor(0xFF8C8496);
-        engineText.setText("30감정 × 4강도 · 10마리 · v" + BuildConfig.VERSION_NAME);
+        engineText.setText("30감정 × 4강도 · 12마리 · v" + BuildConfig.VERSION_NAME);
         titles.addView(titleText);
         titles.addView(engineText);
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -243,7 +243,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         root.addView(inputRow, irlp);
 
         input = new EditText(this);
-        input.setHint("10마리에게 말해 보세요");
+        input.setHint("로봇들에게 말해 보세요");
         input.setTextSize(15f);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -299,7 +299,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             int count = MiniJson.i(MiniJson.asObject(v).get("states"), states.size());
             int params = MiniJson.i(MiniJson.asObject(v).get("params"), 0);
             engineText.setText(String.format(Locale.KOREA,
-                    "30감정 × 4강도 · %d상태 · 10마리 · v%s", count, BuildConfig.VERSION_NAME));
+                    "30감정 × 4강도 · %d상태 · 12마리 · v%s", count, BuildConfig.VERSION_NAME));
         } catch (RuntimeException e) {
             engineText.setText("상태 목록을 읽지 못했어요");
         }
@@ -404,7 +404,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                         + (p.atHome ? " · 🏡 보금자리에서 쉬는 중" : ""));
                 logText.setText(lastSay);
             }
-            status("10마리가 각자 성격대로 반응했어요.");
+            status("12마리가 각자 성격대로 반응했어요.");
         } catch (RuntimeException e) {
             status("반응 중 오류: " + e.getMessage());
         }
@@ -427,7 +427,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private void confirmReset() {
         new AlertDialog.Builder(this)
                 .setTitle("초기화")
-                .setMessage("가르친 내용과 10마리의 생활 기록을 모두 지우고 처음으로 돌아갈까요?")
+                .setMessage("가르친 내용과 마을의 생활 기록(돈·집·전적)을 모두 지우고 처음으로 돌아갈까요?")
                 .setPositiveButton("초기화", (d, which) -> {
                     if (handle == 0) return;
                     String json = NativePet.nativeWorldReset(handle);
